@@ -1042,6 +1042,13 @@ export default function BookingDetailPage() {
 
       const verifyJson = await verifyRes.json()
 
+      if (verifyJson.cancelled) {
+        // Slot was taken before the payment completed; it's being refunded.
+        toast.error(verifyJson.error || 'This slot is no longer available. A full refund has been issued.')
+        await mutate()
+        return
+      }
+
       if (!verifyRes.ok || !verifyJson.success) {
         throw new Error(verifyJson.error || 'Payment verification failed')
       }

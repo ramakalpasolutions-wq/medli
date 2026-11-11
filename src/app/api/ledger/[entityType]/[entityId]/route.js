@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
+import { canManageHospital, canManageLab } from '@/lib/utils/entityAccess'
 import { getPaginationParams } from '@/lib/utils/helpers'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
 
@@ -10,7 +11,15 @@ export async function GET(request, { params }) {
     const user = await verifyAuth(request)
     const { entityType, entityId } = await params
 
-    if (user.role !== 'super_admin' && user.id !== entityId)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
+
+    // Super admin, the user themself, or the admin of that hospital/lab.
+    const allowed =
+      user.role === 'super_admin' ||
+      user.id === entityId ||
+      (entityType === 'hospital' && (await canManageHospital(user, entityId))) ||
+      (entityType === 'lab' && (await canManageLab(user, entityId)))
+    if (!allowed)
       return errorResponse('Access denied', 'FORBIDDEN', 403)
 
     const { searchParams } = new URL(request.url)

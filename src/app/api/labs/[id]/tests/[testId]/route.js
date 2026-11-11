@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import { guardSuperAdmin, guardLabManager } from '@/lib/middleware/guards'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
 
 export function OPTIONS() {
@@ -9,6 +10,9 @@ export function OPTIONS() {
 export async function PATCH(request, { params }) {
   try {
     const { id: labId, testId } = await params
+
+    const guard = await guardLabManager(request, labId)
+    if (guard.response) return guard.response
     const body = await request.json()
 
     const existingTest = await prisma.test.findFirst({

@@ -1,6 +1,7 @@
 
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
+import { queueMeetLinkForBooking } from '@/lib/services/booking-notification.service'
 import {
   successResponse,
   errorResponse,
@@ -445,6 +446,11 @@ export async function PATCH(request, { params }) {
     const updated = await prisma.booking.findUnique({
       where: { id },
     })
+
+    // Newly confirmed online consultation → create its Meet link.
+    if (updated?.status === 'confirmed' && booking.status !== 'confirmed') {
+      await queueMeetLinkForBooking(updated)
+    }
 
     // ------------------------------------------------------
     // 12. LOG STATUS UPDATE

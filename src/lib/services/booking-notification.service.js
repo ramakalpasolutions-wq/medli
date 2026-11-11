@@ -1,6 +1,6 @@
 // src/lib/services/booking-notification.service.js
 
-import { whatsappQueue } from '@/lib/queues/setup'
+import { whatsappQueue, meetQueue } from '@/lib/queues/setup'
 
 export async function queueBookingConfirmedWhatsapp(
   bookingId
@@ -92,6 +92,32 @@ export async function queueBookingConfirmedWhatsapp(
       }
     )
 
+    return null
+  }
+}
+
+/**
+ * Create the Google Meet link for a confirmed online consultation.
+ * The worker re-reads the booking, so this is safe to call from every
+ * confirmation path (webhook, /verify, /status); the fixed jobId stops
+ * duplicates. Never throws: queue trouble must not fail a payment.
+ */
+export async function queueMeetLinkForBooking(booking) {
+  if (!booking?.id || booking.type !== 'online' || booking.meetLink) {
+    return null
+  }
+
+  try {
+    return await meetQueue.add(
+      'create_meet_link',
+      { bookingId: String(booking.id) },
+      { jobId: `meet-${booking.id}` }
+    )
+  } catch (error) {
+    console.error('[Meet Queue] Failed to queue meet link:', {
+      bookingId: booking.id,
+      error: error?.message,
+    })
     return null
   }
 }

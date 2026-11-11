@@ -26,6 +26,7 @@ export async function POST(request, { params }) {
     console.log('═══════════════════════════════════════════════════════')
 
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     const { id } = await params
     const body = await request.json().catch(() => ({}))
     const authUserId = user.userId || user.id
@@ -87,7 +88,7 @@ export async function POST(request, { params }) {
     }
 
     if (booking.doctorId) {
-      const date = new Date(booking.startTime).toISOString().split('T')[0]
+      const date = new Date(booking.startTime).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
       await cache.del(`slots:${booking.doctorId}:${date}`)
     }
 
@@ -106,13 +107,22 @@ export async function POST(request, { params }) {
       (booking.paymentStatus === 'paid' || booking.paymentStatus === 'partial_refund')
 
     let refundResult = null
+    let refundError = null
 
     if (refundEligible) {
-      refundResult = await processRefund({
-        bookingId:   booking.id,
-        initiatedBy: authUserId,
-        reason:      body.reason || 'Booking cancelled by user',
-      })
+      // The booking is already cancelled. If the gateway refund fails, keep
+      // the cancellation and report it; the refund row is marked failed and
+      // can be retried from Super Admin → Refunds.
+      try {
+        refundResult = await processRefund({
+          bookingId:   booking.id,
+          initiatedBy: authUserId,
+          reason:      body.reason || 'Booking cancelled by user',
+        })
+      } catch (refundErr) {
+        console.error('[Cancel] Refund failed; booking stays cancelled:', refundErr.message)
+        refundError = refundErr.message
+      }
 
       // 🔍 DEBUG — what refund came back
       console.log('═══════════════════════════════════════════════════════')
@@ -154,8 +164,10 @@ console.log('  - cashfreeRefundStatus:', refundResult?.cashfreeRefundStatus)
         refundAmount,
         refundPercent,
         refundInitiated: !!refundResult,
-        refundStatus:    refundResult?.status || null,
-        refundMessage:   refundResult
+        refundStatus:    refundResult?.status || (refundError ? 'failed' : null),
+        refundMessage:   refundError
+          ? `Booking cancelled. Your refund of ₹${refundAmount} could not be started automatically; our team will process it.`
+          : refundResult
           ? `Refund of ₹${refundAmount} (${refundPercent}%) has been initiated successfully.`
           : refundAmount > 0
           ? `Eligible refund is ₹${refundAmount} (${refundPercent}%).`
@@ -165,10 +177,6 @@ console.log('  - cashfreeRefundStatus:', refundResult?.cashfreeRefundStatus)
     )
   } catch (err) {
     console.error('[Cancel Booking]', err.message)
-
-    if (err.message.includes('token') || err.message.includes('auth')) {
-      return errorResponse(err.message, 'AUTH_ERROR', 401)
-    }
 
     return errorResponse('Failed to cancel booking', 'SERVER_ERROR', 500)
   }

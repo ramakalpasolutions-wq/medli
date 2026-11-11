@@ -162,6 +162,9 @@ export async function GET(request, context) {
     )
   } catch (err) {
     console.error('[Doctor Availability][GET]', err)
+    if (err.message === 'Authentication required') {
+      return errorResponse(err.message, 'AUTH_ERROR', 401)
+    }
     if (
       err.message?.includes('Access denied') ||
       err.message?.toLowerCase().includes('token')

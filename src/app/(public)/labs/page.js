@@ -300,7 +300,7 @@ export default function LabsPage() {
 
   const nearUrl =
     nearbyMode && hasCoords
-      ? `/api/labs/nearby?lat=${lat.toFixed(6)}&lng=${lng.toFixed(6)}&radius=15000`
+      ? `/api/labs/nearby?lat=${lat.toFixed(6)}&lng=${lng.toFixed(6)}&radius=15000&city=${encodeURIComponent(geo.address || '')}`
       : null
 
   // SWR automatically refetches when location changes

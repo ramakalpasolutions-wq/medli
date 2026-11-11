@@ -1,6 +1,13 @@
 // src/app/api/uploads/presigned-url/route.js
+import { prisma }                from '@/lib/prisma'
 import { verifyAuth }            from '@/lib/middleware/auth.middleware'
 import { getPresignedUploadUrl, R2Keys } from '@/lib/utils/cloudflare'
+import {
+  canManageHospital,
+  canManageLab,
+  canManageDoctor,
+  canManageLabBooking,
+} from '@/lib/utils/entityAccess'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
 import crypto from 'crypto'
 
@@ -16,6 +23,8 @@ export function OPTIONS() { return handleOptions() }
 export async function GET(request) {
   try {
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
+
     const { searchParams } = new URL(request.url)
 
     const fileType = searchParams.get('fileType')
@@ -29,26 +38,58 @@ export async function GET(request) {
       return errorResponse('File type not allowed', 'VALIDATION_ERROR', 400)
     }
 
+    const forbidden = () => errorResponse('Access denied', 'FORBIDDEN', 403)
+    const needsId   = () => errorResponse(`entityId is required for purpose "${purpose}"`, 'VALIDATION_ERROR', 400)
+
     const filename = crypto.randomUUID()
     let key = ''
 
     switch (purpose) {
       case 'hospital_cover':
-        key = R2Keys.hospitalCover(entityId || user.id); break
       case 'hospital_logo':
-        key = R2Keys.hospitalLogo(entityId || user.id); break
       case 'hospital_gallery':
-        key = R2Keys.hospitalGallery(entityId || user.id, filename); break
+        if (!entityId) return needsId()
+        if (!(await canManageHospital(user, entityId))) return forbidden()
+        key = purpose === 'hospital_cover'  ? R2Keys.hospitalCover(entityId)
+            : purpose === 'hospital_logo'   ? R2Keys.hospitalLogo(entityId)
+            :                                 R2Keys.hospitalGallery(entityId, filename)
+        break
+
       case 'lab_cover':
-        key = R2Keys.labCover(entityId || user.id); break
       case 'lab_logo':
-        key = R2Keys.labLogo(entityId || user.id); break
       case 'lab_gallery':
-        key = R2Keys.labGallery(entityId || user.id, filename); break
+        if (!entityId) return needsId()
+        if (!(await canManageLab(user, entityId))) return forbidden()
+        key = purpose === 'lab_cover' ? R2Keys.labCover(entityId)
+            : purpose === 'lab_logo'  ? R2Keys.labLogo(entityId)
+            :                           R2Keys.labGallery(entityId, filename)
+        break
+
       case 'doctor_avatar':
-        key = R2Keys.doctorAvatar(entityId || user.id); break
+        if (!entityId) return needsId()
+        if (!(await canManageDoctor(user, entityId))) return forbidden()
+        key = R2Keys.doctorAvatar(entityId)
+        break
+
+      case 'lab_report': {
+        if (!entityId) return needsId()
+        if (fileType !== 'application/pdf') {
+          return errorResponse('Lab reports must be PDF files', 'VALIDATION_ERROR', 400)
+        }
+        const booking = await prisma.booking.findUnique({
+          where:  { id: entityId },
+          select: { id: true, type: true, labId: true },
+        }).catch(() => null)
+        if (!booking) return errorResponse('Booking not found', 'NOT_FOUND', 404)
+        if (!(await canManageLabBooking(user, booking))) return forbidden()
+        key = R2Keys.labReport(booking.id, `report-${filename}.pdf`)
+        break
+      }
+
       case 'user_avatar':
-        key = R2Keys.userAvatar(user.id); break
+        key = R2Keys.userAvatar(user.id)
+        break
+
       default:
         key = `uploads/${user.id}/${filename}`
     }
@@ -62,8 +103,6 @@ export async function GET(request) {
     return successResponse(result, 'Presigned URL generated')
   } catch (err) {
     console.error('[Presigned URL]', err.message)
-    if (err.message.includes('token') || err.message.includes('auth'))
-      return errorResponse(err.message, 'AUTH_ERROR', 401)
     return errorResponse('Failed to generate presigned URL', 'SERVER_ERROR', 500)
   }
 }

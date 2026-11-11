@@ -38,7 +38,7 @@ export async function GET(request, { params }) {
     }
 
     const targetDate = new Date(dateStr + 'T00:00:00.000Z')
-    const dayOfWeek  = targetDate.getDay()
+    const dayOfWeek  = targetDate.getUTCDay()
 
     // ✅ All exceptions on this date
     const dayExceptions = (doctor.exceptions || []).filter((ex) => {
@@ -160,8 +160,10 @@ export async function GET(request, { params }) {
 
     const bookedMap = {}
     for (const b of bookedBookings) {
-      const st  = new Date(b.startTime)
-      const key = `${String(st.getHours()).padStart(2, '0')}:${String(st.getMinutes()).padStart(2, '0')}`
+      // Slots are labelled in IST; read the booking time in IST too, not in
+      // the server's zone (UTC on Vercel), or booked slots look free.
+      const ist = new Date(new Date(b.startTime).getTime() + 330 * 60 * 1000)
+      const key = `${String(ist.getUTCHours()).padStart(2, '0')}:${String(ist.getUTCMinutes()).padStart(2, '0')}`
 
       if (b.status === 'pending_payment' && new Date(b.createdAt) < fifteenMinsAgo) {
         continue

@@ -3,6 +3,7 @@
 //           Only super_admin / regional_manager can see inactive ones.
 
 import { prisma }     from '@/lib/prisma'
+import { resolveLocation } from '@/lib/utils/geocode'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole }  from '@/lib/middleware/rbac.middleware'
 import {
@@ -160,7 +161,8 @@ export async function POST(request) {
           name,
           slug,
           address:            body.address  || undefined,
-          location:           body.location || undefined,
+          // Admin-entered coordinates, or looked up from the address.
+          location:           await resolveLocation({ location: body.location, address: body.address }),
           images:             body.images   || defaultImages,
           certifications,
           homeCollection:     body.homeCollection || defaultHomeCollection,

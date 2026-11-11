@@ -12,7 +12,10 @@ const OTP_LENGTH     = 6
 const MAX_RETRIES    = 5
 const COOLDOWN_SEC   = 30           // seconds between sends
 
-const BYPASS_MODE = () => process.env.EMAIL_OTP_BYPASS === 'true'
+// Bypass accepts 123456 for every email, so it must never run in production.
+const BYPASS_MODE = () =>
+  process.env.EMAIL_OTP_BYPASS === 'true' &&
+  process.env.NODE_ENV !== 'production'
 
 function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase()

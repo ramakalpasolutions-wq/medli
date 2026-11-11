@@ -807,7 +807,17 @@ function BookingContent() {
         () => ({})
       )
 
-      if (
+      if (verified.cancelled) {
+        // Slot was taken before the payment completed; it's being refunded.
+        toast.error(
+          verified.error ||
+          'This slot is no longer available. A full refund has been issued.'
+        )
+
+        router.replace(
+          `/user/bookings/${booking.id}`
+        )
+      } else if (
         response.status === 202 ||
         verified.pending
       ) {

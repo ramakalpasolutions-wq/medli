@@ -1,6 +1,22 @@
 const { PrismaClient } = require('@prisma/client')
 const bcrypt = require('bcryptjs')
 
+// This script DELETES every collection before seeding. Only allow it on a
+// database whose name contains "test" (use `npm run db:test:seed`), unless
+// SEED_ALLOW_WIPE=yes is set on purpose.
+{
+  require('dotenv').config({ quiet: true })
+  const dbName =
+    /^mongodb(?:\+srv)?:\/\/[^/]+\/([^?]*)/.exec(process.env.DATABASE_URL || '')?.[1] || ''
+  if (!/test/i.test(dbName) && process.env.SEED_ALLOW_WIPE !== 'yes') {
+    console.error(
+      `[seed] Refusing to wipe database "${dbName || '(default)'}". ` +
+        'Run `npm run db:test:seed` for the test DB, or set SEED_ALLOW_WIPE=yes if you really mean it.'
+    )
+    process.exit(1)
+  }
+}
+
 const prisma = new PrismaClient()
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -935,8 +951,8 @@ async function main() {
       subtotal:           559,
       adminCouponDiscount:0,
       totalAmount:        559,
-      hdfcOrderId:        'MEDLI1000001',
-      hdfcTrackingId:     'TRK10000001',
+      cashfreeOrderId:    'MEDLI1000001',
+      cashfreePaymentId:  'TRK10000001',
     },
   })
 
@@ -967,8 +983,8 @@ async function main() {
       subtotal:           1006.2,
       adminCouponDiscount:0,
       totalAmount:        1006.2,
-      hdfcOrderId:        'MEDLI1000002',
-      hdfcTrackingId:     'TRK10000002',
+      cashfreeOrderId:    'MEDLI1000002',
+      cashfreePaymentId:  'TRK10000002',
     },
   })
 
@@ -1005,8 +1021,8 @@ async function main() {
       subtotal:           255.1,
       adminCouponDiscount:0,
       totalAmount:        255.1,
-      hdfcOrderId:        'MEDLI1000003',
-      hdfcTrackingId:     'TRK10000003',
+      cashfreeOrderId:    'MEDLI1000003',
+      cashfreePaymentId:  'TRK10000003',
     },
   })
 
@@ -1035,8 +1051,8 @@ async function main() {
       subtotal:           546.1,
       adminCouponDiscount:0,
       totalAmount:        546.1,
-      hdfcOrderId:        'MEDLI1000004',
-      hdfcTrackingId:     'TRK10000004',
+      cashfreeOrderId:    'MEDLI1000004',
+      cashfreePaymentId:  'TRK10000004',
     },
   })
 
@@ -1067,8 +1083,8 @@ async function main() {
       subtotal:           655.55,
       adminCouponDiscount:0,
       totalAmount:        655.55,
-      hdfcOrderId:        'MEDLI1000005',
-      hdfcTrackingId:     'TRK10000005',
+      cashfreeOrderId:    'MEDLI1000005',
+      cashfreePaymentId:  'TRK10000005',
     },
   })
 
@@ -1096,8 +1112,8 @@ async function main() {
       subtotal:           670.8,
       adminCouponDiscount:0,
       totalAmount:        670.8,
-      hdfcOrderId:        'MEDLI1000006',
-      hdfcTrackingId:     'TRK10000006',
+      cashfreeOrderId:    'MEDLI1000006',
+      cashfreePaymentId:  'TRK10000006',
       doctorNotes:        'Patient advised to use SPF 50 sunscreen and avoid direct sun exposure. Follow up in 4 weeks.',
     },
   })
@@ -1128,8 +1144,8 @@ async function main() {
       subtotal:           447.2,
       adminCouponDiscount:0,
       totalAmount:        447.2,
-      hdfcOrderId:        'MEDLI1000007',
-      hdfcTrackingId:     'TRK10000007',
+      cashfreeOrderId:    'MEDLI1000007',
+      cashfreePaymentId:  'TRK10000007',
     },
   })
 
@@ -1158,7 +1174,7 @@ async function main() {
       subtotal:           335.4,
       adminCouponDiscount:60,
       totalAmount:        275.4,
-      hdfcOrderId:        'MEDLI1000008',
+      cashfreeOrderId:    'MEDLI1000008',
     },
   })
 
@@ -1185,8 +1201,8 @@ async function main() {
       subtotal:           782.6,
       adminCouponDiscount:0,
       totalAmount:        782.6,
-      hdfcOrderId:        'MEDLI1000009',
-      hdfcTrackingId:     'TRK10000009',
+      cashfreeOrderId:    'MEDLI1000009',
+      cashfreePaymentId:  'TRK10000009',
     },
   })
 
@@ -1217,8 +1233,8 @@ async function main() {
       subtotal:           1640.5,
       adminCouponDiscount:50,
       totalAmount:        1590.5,
-      hdfcOrderId:        'MEDLI1000010',
-      hdfcTrackingId:     'TRK10000010',
+      cashfreeOrderId:    'MEDLI1000010',
+      cashfreePaymentId:  'TRK10000010',
     },
   })
 
@@ -1244,18 +1260,14 @@ async function main() {
       data: {
         bookingId:       p.b.id,
         userId:          p.b.userId,
-        hdfcOrderId:     p.b.hdfcOrderId,
-        hdfcTrackingId:  p.b.hdfcTrackingId,
-        hdfcBankRefNo:   `BREF${Math.floor(Math.random() * 9999999)}`,
-        hdfcPaymentMode: p.mode,
+        cashfreeOrderId:       p.b.cashfreeOrderId,
+        cashfreePaymentId:     p.b.cashfreePaymentId,
+        cashfreeBankReference: `BREF${Math.floor(Math.random() * 9999999)}`,
+        cashfreePaymentMethod: p.mode,
+        cashfreePaymentStatus: p.status === 'success' ? 'SUCCESS' : 'FAILED',
         amount:          p.amount,
         currency:        'INR',
         status:          p.status,
-        hdfcCallbackData: {
-          order_status: p.status === 'success' ? 'Success' : 'Failure',
-          tracking_id:  p.b.hdfcTrackingId,
-          payment_mode: p.mode,
-        },
         refunds: p.status === 'refunded' ? [{ amount: 202, refundTrackingId: 'RTRK001', utrNumber: 'UTR001234567', reason: 'Booking cancelled', status: 'completed', processedAt: new Date() }] : [],
       },
     })
@@ -1308,7 +1320,8 @@ async function main() {
         },
         paymentMethod: 'online',
         paymentMode:   'UPI',
-        hdfcTrackingId:inv.b.hdfcTrackingId,
+        cashfreePaymentId: inv.b.cashfreePaymentId,
+        cashfreeOrderId:   inv.b.cashfreeOrderId,
         type:          'invoice',
       },
     })
@@ -1340,7 +1353,6 @@ async function main() {
       beneficiaryIFSC:     'HDFC0004567',
       bankName:            'HDFC Bank',
       transferMode:        'IMPS',
-      hdfcTransactionId:   'HDFC_TXN_001234',
       utrNumber:           'UTR2024001234567',
       transferredAt:       new Date(),
       status:              'completed',
@@ -1371,7 +1383,6 @@ async function main() {
       beneficiaryIFSC:     'ICIC0002345',
       bankName:            'ICICI Bank',
       transferMode:        'IMPS',
-      hdfcTransactionId:   'HDFC_TXN_005678',
       utrNumber:           'UTR2024005678901',
       transferredAt:       new Date(),
       status:              'completed',
@@ -1419,8 +1430,8 @@ async function main() {
       reason:             'Patient cancelled due to personal emergency',
       cancelledBy:        patient3.id,
       refundMethod:       'original_source',
-      hdfcTransactionId:  'REFUND_TXN_001',
-      utrNumber:          'RUTR2024001122',
+      cashfreeRefundId:   'REFUND_TXN_001',
+      cashfreeRefundStatus: 'SUCCESS',
       status:             'completed',
       processedAt:        new Date(),
       initiatedBy:        superAdmin.id,

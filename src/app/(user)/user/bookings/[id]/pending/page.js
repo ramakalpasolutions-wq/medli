@@ -85,6 +85,11 @@ export default function BookingPendingPage({ params }) {
 
         const b = bJson.data
 
+        if (b.status === 'cancelled' || b.status === 'refunded') {
+          router.replace(`/user/bookings/${id}`)
+          return
+        }
+
         if (b.status === 'confirmed' || b.paymentStatus === 'paid') {
           router.replace(`/user/bookings/${id}/success`)
           return
@@ -104,7 +109,12 @@ export default function BookingPendingPage({ params }) {
           if (rJson.success && rJson.data) {
             const r = rJson.data
 
-            if (r.status === 'confirmed' || r.paymentStatus === 'paid') {
+            if (r.status === 'cancelled' || r.status === 'refunded') {
+          router.replace(`/user/bookings/${id}`)
+          return
+        }
+
+        if (r.status === 'confirmed' || r.paymentStatus === 'paid') {
               router.replace(`/user/bookings/${id}/success`)
               return
             }
@@ -140,7 +150,12 @@ export default function BookingPendingPage({ params }) {
 
       const b = bJson.data
 
-      if (b.status === 'confirmed' || b.paymentStatus === 'paid') {
+      if (b.status === 'cancelled' || b.status === 'refunded') {
+          router.replace(`/user/bookings/${id}`)
+          return
+        }
+
+        if (b.status === 'confirmed' || b.paymentStatus === 'paid') {
         router.replace(`/user/bookings/${id}/success`)
         return
       }
@@ -159,7 +174,12 @@ export default function BookingPendingPage({ params }) {
         if (rJson.success && rJson.data) {
           const r = rJson.data
 
-          if (r.status === 'confirmed' || r.paymentStatus === 'paid') {
+          if (r.status === 'cancelled' || r.status === 'refunded') {
+          router.replace(`/user/bookings/${id}`)
+          return
+        }
+
+        if (r.status === 'confirmed' || r.paymentStatus === 'paid') {
             router.replace(`/user/bookings/${id}/success`)
             return
           }

@@ -275,6 +275,15 @@ export async function createBooking({
       )
     }
 
+    if (
+      type === 'online' &&
+      !(doctor.consultationTypes || []).includes('online')
+    ) {
+      throw new Error(
+        'This doctor does not offer online consultations'
+      )
+    }
+
     finalHospitalId =
       doctor.hospitalId
 

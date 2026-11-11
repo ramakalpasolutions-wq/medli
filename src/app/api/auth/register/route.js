@@ -6,6 +6,7 @@ import { hashPassword }                              from '@/lib/utils/encryptio
 import { generateAccessToken, generateRefreshToken } from '@/lib/utils/jwt'
 import { withRateLimit }                             from '@/lib/middleware/rateLimit.middleware'
 import { validatePhone }                             from '@/lib/utils/validators'
+import { hasPhoneProof, hasEmailProof, clearOtpProof } from '@/lib/utils/otpProof'
 
 export async function POST(request) {
   return withRateLimit(request, 'auth', async () => {
@@ -71,6 +72,21 @@ export async function POST(request) {
       if (!agreedToTerms) {
         return NextResponse.json(
           { success: false, error: 'You must agree to the Terms of Service and Privacy Policy' },
+          { status: 400 }
+        )
+      }
+
+      // OTP proof — the phone (and email, if given) must have passed
+      // /api/auth/otp/verify with purpose "verify_only" in the last 15 min.
+      if (!(await hasPhoneProof(phone))) {
+        return NextResponse.json(
+          { success: false, error: 'Please verify your phone number with OTP first' },
+          { status: 400 }
+        )
+      }
+      if (normalizedEmail && !(await hasEmailProof(normalizedEmail))) {
+        return NextResponse.json(
+          { success: false, error: 'Please verify your email address with OTP first' },
           { status: 400 }
         )
       }
@@ -158,6 +174,8 @@ export async function POST(request) {
           createdAt:       true,
         },
       })
+
+      await clearOtpProof({ phone: normalizedPhone, email: normalizedEmail })
 
       /* ─────────────────────────────────────────────────────────────────
          6. Generate tokens

@@ -22,7 +22,7 @@ export async function GET() {
       {
         'Name': 'Apollo Hospitals',
         'Contact Email': 'contact@apollo.example.com',
-        'Contact Phone': '9876543210',
+        'Contact Phone': '9000000101',
         'Address Line 1': 'Jubilee Hills, Road No. 1',
         'City': 'Hyderabad',
         'State': 'Telangana',
@@ -36,7 +36,7 @@ export async function GET() {
       {
         'Name': 'Fortis Hospital',
         'Contact Email': 'info@fortis.example.com',
-        'Contact Phone': '9876543211',
+        'Contact Phone': '9000000102',
         'Address Line 1': 'Bannerghatta Road',
         'City': 'Bangalore',
         'State': 'Karnataka',
@@ -50,7 +50,7 @@ export async function GET() {
       {
         'Name': 'Max Super Speciality',
         'Contact Email': 'care@max.example.com',
-        'Contact Phone': '9876543212',
+        'Contact Phone': '9000000103',
         'Address Line 1': 'Saket, Press Enclave Road',
         'City': 'New Delhi',
         'State': 'Delhi',

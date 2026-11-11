@@ -65,8 +65,10 @@ export async function POST(request) {
       // ── Verify credentials ──────────────────────────────────────────
       if (otp) {
         try {
-          const { verifyOtp } = await import('@/lib/utils/msg91')
-          const valid = await verifyOtp(user.phone, otp)
+          const { verifyOtp, isReviewPhone } = await import('@/lib/utils/msg91')
+          // The review/demo OTP must never unlock staff or admin accounts.
+          const reviewBlocked = isReviewPhone(user.phone) && user.role !== 'user'
+          const valid = !reviewBlocked && await verifyOtp(user.phone, otp)
           if (!valid) {
             return NextResponse.json(
               { success: false, error: 'Invalid or expired OTP' },

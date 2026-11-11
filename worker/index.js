@@ -20,12 +20,17 @@ async function loadModules() {
     labReportReady,
   } = await import('../src/lib/utils/emailTemplates.js')
   const { sendPushToTokens, sendPushToTopic } = await import('../src/lib/utils/firebase.js')
+  const { meetLinkTemplate } = await import('../src/lib/emailTemplates.js')
   const { createConsultationEvent } = await import('../src/lib/services/meet.service.js')
   const { processRefund } = await import('../src/lib/services/refund.service.js')
   const { processSettlement } = await import('../src/lib/services/settlement.service.js')
   const prismaModule = await import('../src/lib/prisma.js')
 
   const prisma = prismaModule.prisma || prismaModule.default
+
+  // Importing this module starts the WhatsApp worker (it creates its own
+  // BullMQ Worker on the 'whatsapp' queue).
+  const { whatsappWorker } = await import('../src/workers/whatsapp.worker.js')
 
   return {
     sendSMS,
@@ -46,6 +51,8 @@ async function loadModules() {
     processRefund,
     processSettlement,
     prisma,
+    whatsappWorker,
+    meetLinkTemplate,
   }
 }
 
@@ -56,6 +63,16 @@ const connection = new Redis(process.env.REDIS_URL || 'redis://localhost:6379', 
 
 connection.on('connect', () => console.log('[Worker] Redis connected'))
 connection.on('error', (err) => console.error('[Worker] Redis error:', err.message))
+
+function formatIst(value) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+  })
+}
 
 async function logNotification(
   prisma,
@@ -90,6 +107,7 @@ async function startWorkers() {
     processRefund,
     processSettlement,
     prisma,
+    meetLinkTemplate,
   } = modules
 
   const smsWorker = new Worker(
@@ -118,14 +136,28 @@ async function startWorkers() {
         return
       }
 
-      let tplId = templateId || process.env.MSG91_TEMPLATE_ID_OTP
-      let vars = variables || {}
+      // Each SMS type needs its own DLT-approved MSG91 template. Never fall
+      // back to the OTP template: that sends patients a blank "OTP" text.
+      const d = job.data
+      const SMS_TEMPLATES = {
+        send_otp:            { env: 'MSG91_TEMPLATE_ID_OTP',                 vars: { otp: otpCode } },
+        booking_confirmed:   { env: 'MSG91_TEMPLATE_ID_BOOKING',             vars: { bookingId } },
+        booking_cancelled:   { env: 'MSG91_TEMPLATE_ID_BOOKING_CANCELLED',   vars: { bookingId, refundAmount: d.refundAmount ?? 0 } },
+        booking_rescheduled: { env: 'MSG91_TEMPLATE_ID_BOOKING_RESCHEDULED', vars: { bookingId, newStartTime: formatIst(d.newStartTime) } },
+        refund_processed:    { env: 'MSG91_TEMPLATE_ID_REFUND',              vars: { bookingId, refundNumber: d.refundNumber, refundAmount: d.refundAmount } },
+        lab_report_ready:    { env: 'MSG91_TEMPLATE_ID_LAB_REPORT',          vars: { bookingId, labName: d.labName } },
+      }
 
-      if (job.name === 'booking_confirmed') {
-        tplId = process.env.MSG91_TEMPLATE_ID_BOOKING
-        vars = { bookingId }
-      } else if (job.name === 'send_otp') {
-        vars = { otp: otpCode }
+      const preset = SMS_TEMPLATES[job.name]
+      const tplId = templateId || (preset && process.env[preset.env]) || null
+      const vars = variables || preset?.vars || {}
+
+      if (!tplId) {
+        console.warn(
+          `[SMS] Skipped ${job.name}: no template configured` +
+            (preset ? ` (set ${preset.env})` : ' (job has no templateId)')
+        )
+        return { skipped: true }
       }
 
       try {
@@ -309,50 +341,84 @@ async function startWorkers() {
   const meetWorker = new Worker(
     'meet',
     async (job) => {
-      const { bookingId, doctorId, userId, startTime, endTime, timezone } = job.data
+      const { bookingId } = job.data
 
-      const [doctor, user] = await Promise.all([
-        prisma.doctor.findUnique({
-          where: { id: doctorId },
-          select: { name: true, userId: true },
-        }),
-        prisma.user.findUnique({
-          where: { id: userId },
-          select: { name: true, email: true },
-        }),
+      // Always read the booking fresh: it may have been rescheduled,
+      // cancelled or already given a link since the job was queued.
+      const booking = await prisma.booking.findUnique({
+        where: { id: bookingId },
+        select: {
+          id: true, bookingId: true, type: true, status: true, userId: true,
+          doctorId: true, hospitalId: true, startTime: true, endTime: true,
+          timezone: true, meetLink: true, totalAmount: true,
+        },
+      })
+
+      if (!booking || booking.type !== 'online') return { skipped: 'not an online booking' }
+      if (booking.status !== 'confirmed') return { skipped: `booking is ${booking.status}` }
+      if (booking.meetLink) return { skipped: 'already has a meet link' }
+
+      const [doctor, patient, hospital] = await Promise.all([
+        prisma.doctor.findUnique({ where: { id: booking.doctorId }, select: { name: true, userId: true } }),
+        prisma.user.findUnique({ where: { id: booking.userId }, select: { name: true, email: true } }),
+        booking.hospitalId
+          ? prisma.hospital.findUnique({ where: { id: booking.hospitalId }, select: { name: true } })
+          : null,
       ])
 
       let doctorEmail = null
       if (doctor?.userId) {
-        const doctorUser = await prisma.user.findUnique({
-          where: { id: doctor.userId },
-          select: { email: true },
-        })
-        doctorEmail = doctorUser?.email
+        const doctorUser = await prisma.user.findUnique({ where: { id: doctor.userId }, select: { email: true } })
+        doctorEmail = doctorUser?.email || null
       }
+      doctorEmail = doctorEmail || process.env.DEFAULT_DOCTOR_EMAIL || null
 
-      if (!doctorEmail || !user?.email) {
-        console.warn('[Meet Worker] Missing emails for booking:', bookingId)
-        return
-      }
+      const endTime = booking.endTime || new Date(new Date(booking.startTime).getTime() + 15 * 60 * 1000)
 
+      // Throws on failure, so BullMQ retries (3 attempts, backoff).
       const { meetLink, calendarEventId } = await createConsultationEvent({
-        bookingId,
+        bookingId: booking.bookingId,
         doctorEmail,
-        patientEmail: user.email,
-        patientName: user.name,
-        doctorName: doctor.name,
-        startTime,
+        patientEmail: patient?.email || null,
+        patientName: patient?.name || 'Patient',
+        doctorName: doctor?.name || 'Doctor',
+        startTime: booking.startTime,
         endTime,
-        timezone,
+        timezone: booking.timezone,
       })
 
       await prisma.booking.update({
-        where: { id: bookingId },
+        where: { id: booking.id },
         data: { meetLink, calendarEventId },
       })
 
-      console.log(`[Meet Worker] Meet link created for booking ${bookingId}: ${meetLink}`)
+      console.log(`[Meet Worker] Meet link created for booking ${booking.bookingId}`)
+
+      // Send the link. The Join button in the app works regardless.
+      if (patient?.email) {
+        try {
+          const appUrl = (process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/$/, '')
+          const mail = meetLinkTemplate({
+            patientName: patient.name || 'there',
+            bookingId: booking.bookingId,
+            doctorName: doctor?.name || '',
+            hospitalName: hospital?.name || '',
+            startTime: formatIst(booking.startTime),
+            meetLink,
+            totalAmount: booking.totalAmount,
+            bookingUrl: appUrl ? `${appUrl}/user/bookings/${booking.id}` : '',
+          })
+          await sendEmail({ to: patient.email, subject: mail.subject, html: mail.html, text: mail.text })
+          await logNotification(prisma, {
+            userId: booking.userId, channel: 'email', template: 'meet_link',
+            variables: { bookingId: booking.bookingId }, status: 'sent',
+          })
+        } catch (err) {
+          console.error('[Meet Worker] Meet link email failed:', err.message)
+        }
+      }
+
+      return { meetLink }
     },
     { connection, concurrency: 5 }
   )

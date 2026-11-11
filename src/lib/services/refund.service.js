@@ -428,6 +428,9 @@ export async function processRefund({
   bookingId,
   initiatedBy,
   reason,
+  // Skip the cancellation policy and refund everything (used when we
+  // cancel on the patient's behalf, e.g. their slot was taken).
+  fullRefund = false,
 }) {
   console.log(
     '[REFUND] processRefund:',
@@ -467,7 +470,13 @@ export async function processRefund({
   const {
     refundPercent,
     refundAmount,
-  } = calculateRefundAmount(booking)
+  } = fullRefund
+    ? {
+        refundPercent: 100,
+        refundAmount:
+          Math.round(Number(booking.totalAmount || 0) * 100) / 100,
+      }
+    : calculateRefundAmount(booking)
 
   if (refundAmount <= 0) {
     throw new Error(

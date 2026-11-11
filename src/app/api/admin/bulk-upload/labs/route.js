@@ -1,9 +1,14 @@
 import { NextResponse } from 'next/server'
+import { resolveLocation } from '@/lib/utils/geocode'
+import { guardSuperAdmin, guardLabManager } from '@/lib/middleware/guards'
 import { prisma } from '@/lib/prisma'
 import { generateUniqueSlug } from '@/lib/utils/slugify'
 import * as XLSX from 'xlsx'
 
 export async function POST(request) {
+  const guard = await guardSuperAdmin(request)
+  if (guard.response) return guard.response
+
   try {
     const formData = await request.formData()
     const file = formData.get('file')
@@ -24,6 +29,7 @@ export async function POST(request) {
     // Fetch default templates to link to newly created labs
     const templates = await prisma.testTemplate.findMany({ where: { isActive: true } })
 
+    let geocodeLookups = 0
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i]
       const name = String(row['Name'] || '').trim()
@@ -49,9 +55,19 @@ export async function POST(request) {
       try {
         const slug = await generateUniqueSlug(name, 'lab')
 
-        const location = (!isNaN(lat) && !isNaN(lng)) 
-          ? { type: 'Point', coordinates: [lng, lat] }
-          : undefined
+        // Sheet coordinates, or looked up from the address (Nominatim allows
+        // ~1 request/second, so pause after each lookup).
+        // Capped at 20 lookups per upload to stay inside the 30s API limit;
+        // run scripts/geocode-places.mjs for the rest.
+        const sheetHasCoords = !isNaN(lat) && !isNaN(lng)
+        let location
+        if (sheetHasCoords) {
+          location = { type: 'Point', coordinates: [lng, lat] }
+        } else if (geocodeLookups < 20) {
+          geocodeLookups++
+          location = await resolveLocation({ address: { line1, city, state, pinCode } })
+          await new Promise((r) => setTimeout(r, 1100))
+        }
 
         const lab = await prisma.lab.create({
           data: {

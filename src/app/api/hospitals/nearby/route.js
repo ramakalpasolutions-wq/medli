@@ -3,6 +3,7 @@ export const runtime = 'nodejs'
 
 import { prisma } from '@/lib/prisma'
 import { cache } from '@/lib/cache'
+import { cityKey, hasCoordinates } from '@/lib/utils/geocode'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
 
 export function OPTIONS() {
@@ -40,6 +41,9 @@ export async function GET(request) {
     const lat    = parseFloat(searchParams.get('lat'))
     const lng    = parseFloat(searchParams.get('lng'))
     const radius = parseInt(searchParams.get('radius') || '15000', 10) // metres, default 15 km
+    // Town name of the chosen location, e.g. "Narasaraopet". Used to also
+    // match places that have no coordinates saved yet.
+    const city = cityKey(searchParams.get('city'))
 
     if (isNaN(lat) || isNaN(lng)) {
       return errorResponse('lat and lng are required', 'VALIDATION_ERROR', 400)
@@ -49,7 +53,7 @@ export async function GET(request) {
       return errorResponse('Invalid coordinates', 'VALIDATION_ERROR', 400)
     }
 
-    const cacheKey = `nearby:hospitals:${lat.toFixed(4)}:${lng.toFixed(4)}:${radius}`
+    const cacheKey = `nearby:hospitals:${lat.toFixed(4)}:${lng.toFixed(4)}:${radius}:${city}`
 
     try {
       const cached = await cache.get(cacheKey)
@@ -133,6 +137,45 @@ export async function GET(request) {
         console.log(`[Hospitals Nearby] ✅ Haversine fallback: ${hospitals.length} within ${radiusKm}km`)
       } catch (fbErr) {
         console.error('[Hospitals Nearby] Haversine fallback also failed:', fbErr.message)
+      }
+    }
+
+    /* ── Same town, but no coordinates saved: match by address ── */
+    if (city && hospitals.length < 15) {
+      try {
+        const seen = new Set(hospitals.map((x) => String(x.id)))
+        const sameTown = await prisma.hospital.findMany({
+          where: {
+            isApproved: true,
+            isActive:   true,
+            // Match the saved city. Only look at the street line when no
+            // city was saved ("Guntur Road, Narasaraopet" isn't in Guntur).
+            OR: [
+              { address: { is: { city: { contains: city, mode: 'insensitive' } } } },
+              {
+                address: {
+                  is: {
+                    OR: [{ city: null }, { city: '' }],
+                    line1: { contains: city, mode: 'insensitive' },
+                  },
+                },
+              },
+            ],
+          },
+          take: 30,
+          select: {
+            id: true, name: true, slug: true,
+            address: true, location: true, images: true,
+            rating: true, departments: true, contactPhone: true,
+          },
+        })
+        const extra = sameTown
+          .filter((x) => !seen.has(String(x.id)) && !hasCoordinates(x.location))
+          .map((x) => ({ ...x, distance: null }))
+        hospitals = [...hospitals, ...extra].slice(0, 15)
+        if (extra.length) source = `${source}+city`
+      } catch (cityErr) {
+        console.warn('[Nearby] city match failed:', cityErr.message)
       }
     }
 

@@ -20,14 +20,27 @@ const env = (k) => (process.env[k] || '').trim()
 const AUTH_KEY    = () => env('MSG91_AUTH_KEY')
 const TEMPLATE_ID = () => env('MSG91_TEMPLATE_ID_OTP')
 const SENDER_ID   = () => env('MSG91_SENDER_ID')
-const IS_BYPASS   = () => env('MSG91_BYPASS') === 'true'
 const IS_PROD     = () => env('NODE_ENV')     === 'production'
+// Bypass accepts 123456 for every phone, so it must never run in production.
+const IS_BYPASS   = () => {
+  if (env('MSG91_BYPASS') !== 'true') return false
+  if (IS_PROD()) {
+    console.error('[msg91] MSG91_BYPASS=true is ignored in production')
+    return false
+  }
+  return true
+}
 
 // Play Store review / demo account — fixed OTP, no SMS sent.
 // Set REVIEW_PHONE=off to disable.
 const REVIEW_PHONE = () => env('REVIEW_PHONE') || '9876543210'
 const REVIEW_OTP   = () => env('REVIEW_OTP')   || '123456'
-const isReviewPhone = (p) => REVIEW_PHONE() !== 'off' && raw10(p) === REVIEW_PHONE()
+// The review OTP only signs in patient accounts — callers must reject it
+// for any other role (see auth/otp/verify and auth/login).
+export const isReviewPhone = (p) => {
+  try { return REVIEW_PHONE() !== 'off' && raw10(p) === REVIEW_PHONE() }
+  catch { return false }
+}
 
 function formatPhone(phone) {
   const digits = String(phone || '').replace(/\D/g, '')
@@ -262,7 +275,8 @@ export async function sendSMS({ phone, templateId, variables = {} }) {
 
   if (!AUTH_KEY()) throw new Error('MSG91_AUTH_KEY is not configured')
 
-  const tplId = templateId || env('MSG91_TEMPLATE_ID_BOOKING') || TEMPLATE_ID()
+  // Callers must pick the template; guessing one sends the wrong message.
+  const tplId = templateId
   if (!tplId) throw new Error('No template_id provided for SMS')
 
   try {

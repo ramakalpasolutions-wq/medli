@@ -15,6 +15,7 @@ import {
   normalizeCashfreePhone,
   generateCashfreeRequestId,
 } from '@/lib/utils/cashfree'
+import { findSlotConflict } from '@/lib/services/slot-guard.service'
 
 
 // ============================================================
@@ -339,6 +340,34 @@ export async function POST(request) {
         },
         {
           status: 400,
+        }
+      )
+    }
+
+    // ============================================================
+    // SLOT STILL AVAILABLE?
+    // ============================================================
+
+    /*
+     * An unpaid booking holds its slot for 15 minutes. After that
+     * someone else may have booked it, so don't take payment.
+     */
+
+    const slotConflict =
+      await findSlotConflict(
+        booking,
+        { includeHolds: true }
+      )
+
+    if (slotConflict) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            'This time slot is no longer available. Please book a different slot.',
+        },
+        {
+          status: 409,
         }
       )
     }

@@ -284,7 +284,7 @@ export default function HospitalsPage() {
 
   const nearUrl =
     nearbyMode && hasCoords
-      ? `/api/hospitals/nearby?lat=${lat.toFixed(6)}&lng=${lng.toFixed(6)}&radius=15000`
+      ? `/api/hospitals/nearby?lat=${lat.toFixed(6)}&lng=${lng.toFixed(6)}&radius=15000&city=${encodeURIComponent(geo.address || '')}`
       : null
 
   const list = useSWR(listUrl, fetcher, {

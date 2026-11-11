@@ -1,8 +1,18 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { verifyAuth } from '@/lib/middleware/auth.middleware'
+import { canManageHospital, canManageLab } from '@/lib/utils/entityAccess'
 
 export async function GET(req) {
   try {
+    const user = await verifyAuth(req)
+    if (!user) {
+      return NextResponse.json(
+        { success: false, error: 'Authentication required' },
+        { status: 401 }
+      )
+    }
+
     const { searchParams } = new URL(req.url)
 
     const page = Math.max(parseInt(searchParams.get('page') || '1', 10), 1)
@@ -20,6 +30,34 @@ export async function GET(req) {
     // unrelated booking appear refunded in the app and web UI.
     if (bookingId) {
       where.bookingId = bookingId
+    }
+
+    // Who may see which refunds:
+    //   super admin → all
+    //   with bookingId → the patient, or the hospital/lab admin of that booking
+    //   otherwise → only the caller's own refunds
+    if (user.role !== 'super_admin') {
+      if (bookingId) {
+        const booking = await prisma.booking.findUnique({
+          where:  { id: bookingId },
+          select: { userId: true, hospitalId: true, labId: true },
+        }).catch(() => null)
+
+        const allowed =
+          booking &&
+          (booking.userId === user.id ||
+            (booking.hospitalId && (await canManageHospital(user, booking.hospitalId))) ||
+            (booking.labId && (await canManageLab(user, booking.labId))))
+
+        if (!allowed) {
+          return NextResponse.json(
+            { success: false, error: 'Access denied' },
+            { status: 403 }
+          )
+        }
+      } else {
+        where.userId = user.id
+      }
     }
 
     if (status && status !== 'all') {

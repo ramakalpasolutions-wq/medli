@@ -7,7 +7,9 @@ import { queueBookingConfirmationEmail } from '@/lib/services/notification.servi
 
 import {
   queueBookingConfirmedWhatsapp,
+  queueMeetLinkForBooking,
 } from '@/lib/services/booking-notification.service'
+import { guardSlotBeforeConfirm } from '@/lib/services/slot-guard.service'
 
 export const dynamic = 'force-dynamic'
 
@@ -488,6 +490,40 @@ export async function POST(
       })
 
       // ======================================================
+      // SLOT STILL FREE?
+      // ======================================================
+
+      /*
+       * A late payment for a slot someone else has since
+       * booked (or for a cancelled booking) is refunded
+       * instead of confirmed.
+       */
+
+      const guard =
+        await guardSlotBeforeConfirm(
+          booking
+        )
+
+      if (!guard.ok) {
+        console.warn(
+          '[Cashfree Webhook] Booking not confirmed; refunded:',
+          {
+            orderId,
+            bookingId:
+              booking.id,
+            reason:
+              guard.booking
+                ?.cancellationReason,
+          }
+        )
+
+        return Response.json({
+          success: true,
+          cancelled: true,
+        })
+      }
+
+      // ======================================================
       // UPDATE BOOKING
       // ======================================================
 
@@ -584,6 +620,24 @@ export async function POST(
 
       await queueBookingConfirmedWhatsapp(
         updatedBooking.id
+      )
+
+      /*
+       * The email job also uses a deterministic jobId, so
+       * this is safe alongside /verify and /status. It
+       * covers patients who close the tab after paying.
+       */
+
+      await queueBookingConfirmationEmail({
+        userId:
+          updatedBooking.userId,
+        bookingId:
+          updatedBooking.bookingId,
+      })
+
+      // Online consultations need a Google Meet link.
+      await queueMeetLinkForBooking(
+        updatedBooking
       )
 
       // ======================================================

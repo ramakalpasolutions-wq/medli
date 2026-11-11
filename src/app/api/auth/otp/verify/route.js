@@ -3,7 +3,8 @@ import { withRateLimit }                             from '@/lib/middleware/rate
 import { prisma }                                    from '@/lib/prisma'
 import { generateAccessToken, generateRefreshToken } from '@/lib/utils/jwt'
 import { validatePhone, validateEmail }              from '@/lib/utils/validators'
-import { verifyOtp }                                 from '@/lib/utils/msg91'
+import { verifyOtp, isReviewPhone }                  from '@/lib/utils/msg91'
+import { markOtpVerified }                           from '@/lib/utils/otpProof'
 import { verifyEmailOtp }                            from '@/lib/utils/emailOtp'
 
 export async function POST(request) {
@@ -65,6 +66,8 @@ export async function POST(request) {
       // ── verify_only: don't create user / session ─────────────────────
       // Used by registration to verify phone/email before account creation
       if (purpose === 'verify_only') {
+        // Remember the proof so /api/auth/register can check it server-side.
+        await markOtpVerified({ phone, email })
         return NextResponse.json({
           success: true,
           message: 'OTP verified',
@@ -92,6 +95,14 @@ export async function POST(request) {
             isBlocked: true, isVerified: true, avatar: true,
           },
         })
+      }
+
+      // The review/demo OTP must never unlock staff or admin accounts.
+      if (phone && isReviewPhone(phone) && user && user.role !== 'user') {
+        return NextResponse.json(
+          { success: false, error: 'Invalid or expired OTP' },
+          { status: 401 }
+        )
       }
 
       if (user?.isBlocked) {

@@ -17,6 +17,7 @@ export function OPTIONS() {
 export async function GET(request) {
   try {
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     checkRole(user, 'super_admin')
 
     // Use getter functions — not the proxy objects — to get real Queue instances

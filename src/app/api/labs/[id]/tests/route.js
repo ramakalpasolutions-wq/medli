@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import { guardSuperAdmin, guardLabManager } from '@/lib/middleware/guards'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
 
 export function OPTIONS() {
@@ -75,6 +76,9 @@ export async function GET(request, { params }) {
 export async function POST(request, { params }) {
   try {
     const { id: labId } = await params
+
+    const guard = await guardLabManager(request, labId)
+    if (guard.response) return guard.response
     const body = await request.json()
 
     const { 

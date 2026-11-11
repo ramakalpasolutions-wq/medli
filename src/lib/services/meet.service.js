@@ -1,4 +1,4 @@
-import { getCalendarClient } from '../utils/google.js'
+import { getCalendarClient, isCalendarImpersonating } from '../utils/google.js'
 
 export async function createConsultationEvent({
   bookingId,
@@ -11,6 +11,7 @@ export async function createConsultationEvent({
   timezone,
 }) {
   const calendar = getCalendarClient()
+  const inviteAttendees = isCalendarImpersonating()
 
   const event = {
     summary: `MEDLI Consultation – ${doctorName} & ${patientName}`,
@@ -23,10 +24,14 @@ export async function createConsultationEvent({
       dateTime: new Date(endTime).toISOString(),
       timeZone: timezone || 'Asia/Kolkata',
     },
-    attendees: [
-      { email: doctorEmail, displayName: doctorName },
-      { email: patientEmail, displayName: patientName },
-    ],
+    // Service accounts can only invite attendees when impersonating a
+    // Workspace user. Without that, the link is shared by email/app instead.
+    ...(inviteAttendees && {
+      attendees: [
+        doctorEmail && { email: doctorEmail, displayName: doctorName },
+        patientEmail && { email: patientEmail, displayName: patientName },
+      ].filter(Boolean),
+    }),
     conferenceData: {
       createRequest: {
         requestId: `medli-${bookingId}`,
@@ -46,13 +51,24 @@ export async function createConsultationEvent({
     calendarId: 'primary',
     resource: event,
     conferenceDataVersion: 1,
-    sendUpdates: 'all',
+    sendUpdates: inviteAttendees ? 'all' : 'none',
   })
 
   const meetLink =
     response.data.conferenceData?.entryPoints?.find((e) => e.entryPointType === 'video')?.uri ||
     response.data.hangoutLink ||
     null
+
+  if (!meetLink) {
+    // Event exists but Google didn't attach Meet (common without
+    // impersonation). Remove it so a retry starts clean.
+    await calendar.events
+      .delete({ calendarId: 'primary', eventId: response.data.id, sendUpdates: 'none' })
+      .catch(() => {})
+    throw new Error(
+      'Google created the event but no Meet link. Set GOOGLE_CALENDAR_IMPERSONATE to a Workspace user with domain-wide delegation.'
+    )
+  }
 
   return {
     meetLink,
@@ -81,7 +97,7 @@ export async function updateConsultationEvent({
         timeZone: timezone || 'Asia/Kolkata',
       },
     },
-    sendUpdates: 'all',
+    sendUpdates: isCalendarImpersonating() ? 'all' : 'none',
   })
 
   return response.data
@@ -93,7 +109,7 @@ export async function cancelConsultationEvent({ calendarEventId }) {
   await calendar.events.delete({
     calendarId: 'primary',
     eventId: calendarEventId,
-    sendUpdates: 'all',
+    sendUpdates: isCalendarImpersonating() ? 'all' : 'none',
   })
 
   return { cancelled: true }

@@ -2,6 +2,13 @@
 import { prisma }       from '@/lib/prisma'
 import { verifyAuth }   from '@/lib/middleware/auth.middleware'
 import { getPublicUrl } from '@/lib/utils/cloudflare'
+import {
+  canManageHospital,
+  canManageLab,
+  canManageDoctor,
+  canManageLabBooking,
+} from '@/lib/utils/entityAccess'
+import { notifyLabReportReady } from '@/lib/services/notification.service'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
 
 export function OPTIONS() { return handleOptions() }
@@ -23,9 +30,56 @@ function mergeImages(existing, patch) {
   }
 }
 
+async function checkConfirmAccess(user, purpose, entityId, key) {
+  const denied   = { ok: false, error: 'Access denied', code: 'FORBIDDEN', status: 403 }
+  const badKey   = { ok: false, error: 'File key does not match this upload', code: 'VALIDATION_ERROR', status: 400 }
+  const keyStr   = String(key)
+  if (keyStr.includes('..')) return badKey
+
+  switch (purpose) {
+    case 'hospital_cover':
+    case 'hospital_logo':
+    case 'hospital_gallery':
+      if (!keyStr.startsWith(`hospitals/${entityId}/`)) return badKey
+      return (await canManageHospital(user, entityId)) ? { ok: true } : denied
+
+    case 'lab_cover':
+    case 'lab_logo':
+    case 'lab_gallery':
+      if (!keyStr.startsWith(`labs/${entityId}/`)) return badKey
+      return (await canManageLab(user, entityId)) ? { ok: true } : denied
+
+    case 'doctor_avatar':
+      if (!keyStr.startsWith(`doctors/${entityId}/`)) return badKey
+      return (await canManageDoctor(user, entityId)) ? { ok: true } : denied
+
+    case 'user_avatar':
+      if (!keyStr.startsWith(`users/${user.id}/`)) return badKey
+      return { ok: true }
+
+    case 'lab_report': {
+      if (!entityId) {
+        return { ok: false, error: 'entityId is required for purpose "lab_report"', code: 'VALIDATION_ERROR', status: 400 }
+      }
+      if (!keyStr.startsWith(`reports/${entityId}/`)) return badKey
+      const booking = await prisma.booking.findUnique({
+        where:  { id: entityId },
+        select: { id: true, bookingId: true, userId: true, type: true, labId: true },
+      }).catch(() => null)
+      if (!booking) return { ok: false, error: 'Booking not found', code: 'NOT_FOUND', status: 404 }
+      return (await canManageLabBooking(user, booking)) ? { ok: true, booking } : denied
+    }
+
+    default:
+      // Unknown purposes don't touch the database.
+      return keyStr.startsWith(`uploads/${user.id}/`) ? { ok: true } : badKey
+  }
+}
+
 export async function POST(request) {
   try {
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     const body = await request.json()
     const { key, purpose, entityId } = body
 
@@ -39,6 +93,43 @@ export async function POST(request) {
         'VALIDATION_ERROR',
         400,
       )
+    }
+
+    // The caller must manage the entity, and the key must be one that
+    // presigned-url would have issued for that entity.
+    const access = await checkConfirmAccess(user, purpose, entityId, key)
+    if (!access.ok) {
+      return errorResponse(access.error, access.code, access.status)
+    }
+
+    // Lab reports are private: attach to the booking, never expose a public URL.
+    if (purpose === 'lab_report') {
+      const booking = access.booking
+      await prisma.booking.update({
+        where: { id: booking.id },
+        data: {
+          reportR2Key: key,
+          labStatus:   'report_ready',
+          status:      'completed',
+        },
+      })
+
+      const lab = await prisma.lab.findUnique({
+        where:  { id: booking.labId },
+        select: { name: true },
+      })
+
+      try {
+        await notifyLabReportReady({
+          userId:    booking.userId,
+          bookingId: booking.bookingId,
+          labName:   lab?.name || 'Lab',
+        })
+      } catch (notifyErr) {
+        console.error('[Upload Confirm] Report notification failed:', notifyErr?.message)
+      }
+
+      return successResponse({ key, purpose }, 'Report uploaded')
     }
 
     const publicUrl = getPublicUrl(key)

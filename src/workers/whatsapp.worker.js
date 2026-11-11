@@ -1,14 +1,15 @@
 // src/workers/whatsapp.worker.js
 
 import { Worker } from 'bullmq'
+import Redis from 'ioredis'
 
-import { prisma } from '@/lib/prisma'
+import { prisma } from '../lib/prisma.js'
 
 import {
   sendWhatsappTemplate,
   formatBookingDate,
   formatBookingTime,
-} from '@/lib/services/whatsapp.service'
+} from '../lib/services/whatsapp.service.js'
 
 // ============================================================
 // REDIS
@@ -20,9 +21,6 @@ function getConnection() {
   if (connection) {
     return connection
   }
-
-  const Redis =
-    require('ioredis')
 
   connection =
     new Redis(

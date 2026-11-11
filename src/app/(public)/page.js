@@ -701,8 +701,8 @@ export default function HomePage() {
     return () => window.removeEventListener('scroll', handler)
   }, [])
 
-  const nearbyHospUrl = geo.lat && geo.lng ? `/api/hospitals/nearby?lat=${geo.lat}&lng=${geo.lng}&radius=15000&_r=${retryKey}` : null
-  const nearbyLabUrl  = geo.lat && geo.lng ? `/api/labs/nearby?lat=${geo.lat}&lng=${geo.lng}&radius=15000&_r=${retryKey}`  : null
+  const nearbyHospUrl = geo.lat && geo.lng ? `/api/hospitals/nearby?lat=${geo.lat}&lng=${geo.lng}&radius=15000&city=${encodeURIComponent(geo.address || '')}&_r=${retryKey}` : null
+  const nearbyLabUrl  = geo.lat && geo.lng ? `/api/labs/nearby?lat=${geo.lat}&lng=${geo.lng}&radius=15000&city=${encodeURIComponent(geo.address || '')}&_r=${retryKey}`  : null
 
 // ✅ FIX — unwrap the actual arrays from API response { hospitals:[...] } / { labs:[...] }
 const { data: nearbyHospResp, error: hospErr, isLoading: hospLoad } = useSWR(

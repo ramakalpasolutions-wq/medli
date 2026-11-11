@@ -6,6 +6,7 @@ import { cache } from '@/lib/cache'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole } from '@/lib/middleware/rbac.middleware'
 import { sanitizeInput } from '@/lib/utils/validators'
+import { resolveLocation } from '@/lib/utils/geocode'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
 
 export function OPTIONS() {
@@ -141,6 +142,13 @@ async function updateLab(request, { params }) {
 
     if (body.regionId !== undefined && user.role === 'super_admin') {
       updateData.regionId = body.regionId || null
+    }
+
+    // Address given but no coordinates → look them up, so this place
+    // appears in "nearby" search.
+    if (updateData.address && !updateData.location) {
+      const located = await resolveLocation({ address: updateData.address })
+      if (located) updateData.location = located
     }
 
     const updated = await prisma.lab.update({

@@ -21,7 +21,7 @@ export async function GET() {
       {
         'Name': 'Dr. Lal PathLabs',
         'Contact Email': 'support@lalpathlabs.example.com',
-        'Contact Phone': '9876543220',
+        'Contact Phone': '9000000201',
         'Address Line 1': 'Sector 18, Noida',
         'City': 'Noida',
         'State': 'Uttar Pradesh',
@@ -34,7 +34,7 @@ export async function GET() {
       {
         'Name': 'Thyrocare Technologies',
         'Contact Email': 'info@thyrocare.example.com',
-        'Contact Phone': '9876543221',
+        'Contact Phone': '9000000202',
         'Address Line 1': 'A-379, MIDC, Mahape',
         'City': 'Navi Mumbai',
         'State': 'Maharashtra',
@@ -47,7 +47,7 @@ export async function GET() {
       {
         'Name': 'Metropolis Healthcare',
         'Contact Email': 'care@metropolis.example.com',
-        'Contact Phone': '9876543222',
+        'Contact Phone': '9000000203',
         'Address Line 1': 'T. Nagar, Usman Road',
         'City': 'Chennai',
         'State': 'Tamil Nadu',

@@ -6,9 +6,11 @@ import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { cashfreeRequest } from '@/lib/utils/cashfree'
 import { queueBookingConfirmationEmail } from '@/lib/services/notification.service'
+import { guardSlotBeforeConfirm } from '@/lib/services/slot-guard.service'
 
 import {
   queueBookingConfirmedWhatsapp,
+  queueMeetLinkForBooking,
 } from '@/lib/services/booking-notification.service'
 
 export const dynamic = 'force-dynamic'
@@ -249,6 +251,12 @@ export async function POST(request) {
       await queueBookingConfirmedWhatsapp(
         booking.id
       )
+
+      if (booking.status === 'confirmed') {
+        await queueMeetLinkForBooking(
+          booking
+        )
+      }
 
       return NextResponse.json(
         {
@@ -765,6 +773,43 @@ export async function POST(request) {
     })
 
     // ========================================================
+    // SLOT STILL FREE?
+    // ========================================================
+
+    const guard =
+      await guardSlotBeforeConfirm(
+        booking
+      )
+
+    if (!guard.ok) {
+      return NextResponse.json(
+        {
+          success: false,
+
+          cancelled: true,
+
+          error:
+            guard.booking
+              ?.cancellationReason ||
+            'This booking could not be confirmed. A full refund has been issued.',
+
+          data: {
+            bookingId:
+              booking.id,
+
+            bookingStatus:
+              guard.booking
+                ?.status ||
+              'cancelled',
+          },
+        },
+        {
+          status: 409,
+        }
+      )
+    }
+
+    // ========================================================
     // UPDATE BOOKING
     // ========================================================
 
@@ -811,6 +856,11 @@ export async function POST(request) {
 
     await queueBookingConfirmedWhatsapp(
       updatedBooking.id
+    )
+
+    // Online consultations need a Google Meet link.
+    await queueMeetLinkForBooking(
+      updatedBooking
     )
 
     // ========================================================

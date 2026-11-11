@@ -2,6 +2,7 @@ import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { cache } from '@/lib/cache'
 import { updateConsultationEvent } from '@/lib/services/meet.service'
+import { queueMeetLinkForBooking } from '@/lib/services/booking-notification.service'
 import { smsQueue, emailQueue } from '@/lib/queues/setup'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
 
@@ -85,6 +86,12 @@ export async function POST(request, { params }) {
       where: { id },
       data: updateData,
     })
+
+    // No link yet (Google was down or not set up at booking time): try
+    // again now, after the new time is saved.
+    if (updated.type === 'online' && !updated.meetLink) {
+      await queueMeetLinkForBooking(updated)
+    }
 
     // Queue notifications
     await smsQueue.add('booking_rescheduled', {

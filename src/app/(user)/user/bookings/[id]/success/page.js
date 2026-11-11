@@ -93,6 +93,12 @@ export default function BookingSuccessPage({ params }) {
   useEffect(() => {
     if (!booking) return
 
+    // Paid but cancelled (e.g. slot taken, refund issued): show the details page.
+    if (booking.status === 'cancelled' || booking.status === 'refunded') {
+      router.replace(`/user/bookings/${id}`)
+      return
+    }
+
     if (booking.paymentStatus === 'failed') {
       router.replace(`/user/bookings/${id}/failed`)
       return

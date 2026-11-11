@@ -6,6 +6,8 @@ import {
 } from '@/lib/utils/apiResponse'
 import { cashfreeRequest } from '@/lib/utils/cashfree'
 import { queueBookingConfirmationEmail } from '@/lib/services/notification.service'
+import { guardSlotBeforeConfirm } from '@/lib/services/slot-guard.service'
+import { queueMeetLinkForBooking } from '@/lib/services/booking-notification.service'
 
 export const dynamic = 'force-dynamic'
 
@@ -224,6 +226,31 @@ export async function GET(request, context) {
         },
       })
 
+      // Late payment for a slot that's since been taken (or a
+      // cancelled booking) is refunded instead of confirmed.
+      const guard =
+        await guardSlotBeforeConfirm(
+          payment.booking
+        )
+
+      if (!guard.ok) {
+        return successResponse(
+          {
+            success: false,
+            status: 'cancelled',
+            orderId,
+            bookingId: payment.bookingId,
+            bookingRef: payment.booking?.bookingId || null,
+            bookingStatus: guard.booking?.status || 'cancelled',
+            paymentStatus: guard.booking?.paymentStatus || 'paid',
+            message:
+              guard.booking?.cancellationReason ||
+              'This booking could not be confirmed. A full refund has been issued.',
+          },
+          'Booking cancelled and refunded'
+        )
+      }
+
       // Update booking
       const booking =
         await prisma.booking.update({
@@ -255,6 +282,9 @@ export async function GET(request, context) {
         userId: booking.userId,
         bookingId: booking.bookingId,
       })
+
+      // Online consultations need a Google Meet link.
+      await queueMeetLinkForBooking(booking)
 
       console.log(
         '[PAYMENT STATUS] Payment confirmed:',
