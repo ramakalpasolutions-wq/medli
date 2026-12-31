@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Photo from '@/components/public/Photo'
 import {
   Stethoscope,
   Star,
@@ -60,11 +61,7 @@ export default function DoctorCard({ doctor, onClick }) {
           }}
         >
           {avatar ? (
-            <img
-              src={avatar}
-              alt={name}
-              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-            />
+            <Photo src={avatar} alt={name} width={56} height={56} />
           ) : (
             <Stethoscope size={28} strokeWidth={2.3} color="#6366f1" />
           )}
@@ -103,7 +100,7 @@ export default function DoctorCard({ doctor, onClick }) {
             <p
               style={{
                 fontSize: 11,
-                color: '#94a3b8',
+                color: '#64748b',
                 margin: 0,
                 display: 'flex',
                 alignItems: 'center',
@@ -153,7 +150,7 @@ export default function DoctorCard({ doctor, onClick }) {
           <span style={{ fontSize: 20, fontWeight: 800, color: '#0f172a' }}>
             {consultationFee?.offline || 0}
           </span>
-          <span style={{ fontSize: 11, color: '#94a3b8' }}>/visit</span>
+          <span style={{ fontSize: 11, color: '#64748b' }}>/visit</span>
         </div>
 
         {consultationFee?.online > 0 && (

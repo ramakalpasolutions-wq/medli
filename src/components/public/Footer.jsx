@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
+import { usePublicStats } from '@/hooks/usePublicStats'
 import {
   Building2,
   FlaskConical,
@@ -42,10 +43,10 @@ const LINKS = {
   ],
 }
 const STATS = [
-  { value: '50K+', label: 'Patients Served' },
-  { value: '1,200+', label: 'Hospitals' },
-  { value: '800+', label: 'Certified Labs' },
-  { value: '3,500+', label: 'Doctors' },
+  { key: 'patients', label: 'Patients' },
+  { key: 'hospitals', label: 'Hospitals' },
+  { key: 'labs', label: 'Labs' },
+  { key: 'doctors', label: 'Doctors' },
 ]
 
 const SOCIALS = [
@@ -88,6 +89,7 @@ const SOCIALS = [
 ]
 
 export default function Footer() {
+  const stats = usePublicStats()
   const year = new Date().getFullYear()
   const [email, setEmail] = useState('')
   const [subbed, setSubbed] = useState(false)
@@ -122,7 +124,7 @@ export default function Footer() {
           display:flex;
           align-items:center;
           gap:8px;
-          color:#475569;
+          color:#94a3b8;
           text-decoration:none;
           font-size:13px;
           font-weight:500;
@@ -173,7 +175,7 @@ export default function Footer() {
         }
 
         .ft-input::placeholder {
-          color:#475569;
+          color:#94a3b8;
         }
 
         .ft-input:focus {
@@ -251,8 +253,8 @@ export default function Footer() {
               overflow: 'hidden',
             }}
           >
-            {STATS.map((s, i) => (
-              <StatItem key={i} value={s.value} label={s.label} />
+            {STATS.map((s) => (
+              <StatItem key={s.key} value={stats ? stats[s.key].toLocaleString('en-IN') : '—'} label={s.label} />
             ))}
           </div>
 
@@ -320,7 +322,7 @@ export default function Footer() {
                 </div>
               </div>
 
-              <p style={{ fontSize: 13, color: '#475569', lineHeight: 1.85, marginBottom: 22 }}>
+              <p style={{ fontSize: 13, color: '#94a3b8', lineHeight: 1.85, marginBottom: 22 }}>
                 Making quality healthcare accessible to every Indian. Book hospitals, labs &amp;
                 doctors — anytime, anywhere.
               </p>
@@ -330,7 +332,7 @@ export default function Footer() {
                   <p
                     style={{
                       fontSize: 11,
-                      color: '#64748b',
+                      color: '#94a3b8',
                       marginBottom: 8,
                       fontWeight: 600,
                       letterSpacing: '0.5px',
@@ -345,12 +347,14 @@ export default function Footer() {
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="your@email.com"
+                      aria-label="Your email address"
                       className="ft-input"
                       required
                     />
 
                     <button
                       type="submit"
+                      aria-label="Subscribe"
                       onMouseEnter={() => setSubHover(true)}
                       onMouseLeave={() => setSubHover(false)}
                       style={{
@@ -409,7 +413,7 @@ export default function Footer() {
 
             {Object.entries(LINKS).map(([heading, items]) => (
               <div key={heading}>
-                <h4
+                <h3
                   style={{
                     fontSize: 11,
                     fontWeight: 700,
@@ -420,7 +424,7 @@ export default function Footer() {
                   }}
                 >
                   {heading}
-                </h4>
+                </h3>
 
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
                   {items.map((item) => (
@@ -447,7 +451,7 @@ export default function Footer() {
             }}
           >
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 20px', alignItems: 'center' }}>
-              <span style={{ fontSize: 12, color: '#334155', fontWeight: 500 }}>
+              <span style={{ fontSize: 12, color: '#94a3b8', fontWeight: 500 }}>
                 © {year} Sectirmeld — MEDLI Healthcare Platform
               </span>
 
@@ -459,7 +463,7 @@ export default function Footer() {
                   borderRadius: 100,
                   padding: '2px 8px',
                   fontWeight: 600,
-                  color: '#6366f1',
+                  color: '#a5b4fc',
                 }}
               >
                 v2.0
@@ -469,7 +473,7 @@ export default function Footer() {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', alignItems: 'center' }}>
               <ContactItem Icon={Phone} text="+91 98765 43210" />
               <ContactItem Icon={Mail} text="support@medli.in" />
-              <span style={{ fontSize: 11, color: '#334155' }}>
+              <span style={{ fontSize: 11, color: '#94a3b8' }}>
                 GSTIN: {process.env.NEXT_PUBLIC_GSTIN || '27MEDLI1234Z1'}
               </span>
             </div>
@@ -504,7 +508,7 @@ export default function Footer() {
                 textDecoration: 'none',
                 fontSize: 12,
                 fontWeight: 500,
-                color: credHover ? '#a5b4fc' : '#64748b',
+                color: credHover ? '#a5b4fc' : '#94a3b8',
                 transition: 'all .25s ease',
                 transform: credHover ? 'translateY(-1px)' : 'translateY(0)',
                 boxShadow: credHover ? '0 6px 18px rgba(99,102,241,.18)' : 'none',
@@ -566,7 +570,7 @@ function StatItem({ value, label }) {
         {value}
       </div>
 
-      <div style={{ fontSize: 11, color: '#475569', fontWeight: 600, letterSpacing: '0.3px' }}>
+      <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600, letterSpacing: '0.3px' }}>
         {label}
       </div>
     </div>
@@ -582,7 +586,7 @@ function ContactItem({ Icon, text }) {
       onMouseLeave={() => setH(false)}
       style={{
         fontSize: 12,
-        color: h ? '#818cf8' : '#475569',
+        color: h ? '#a5b4fc' : '#94a3b8',
         display: 'flex',
         alignItems: 'center',
         gap: 5,

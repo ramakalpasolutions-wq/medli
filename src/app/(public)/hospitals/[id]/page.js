@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import useSWR from 'swr'
 import Navbar from '@/components/public/Navbar'
 import Footer from '@/components/public/Footer'
+import Photo from '@/components/public/Photo'
 import DoctorCard from '@/components/public/DoctorCard'
 import Badge, { getStatusVariant } from '@/components/ui/Badge'
 import EmptyState from '@/components/ui/EmptyState'
@@ -120,7 +121,7 @@ export default function HospitalPage({ params }) {
         overflow:'hidden',marginTop:64,
       }}>
         {hospital.images?.cover && (
-          <img src={hospital.images.cover} alt="" style={{ width:'100%',height:'100%',objectFit:'cover' }} />
+          <Photo src={hospital.images.cover} width={1280} height={260} sizes="100vw" priority />
         )}
         <div style={{ position:'absolute',inset:0,background:'linear-gradient(to top,rgba(0,0,0,0.65),rgba(0,0,0,0.1))' }} />
 
@@ -139,7 +140,7 @@ export default function HospitalPage({ params }) {
             overflow:'hidden',flexShrink:0,
           }}>
             {hospital.images?.logo
-              ? <img src={hospital.images.logo} alt="" style={{ width:'100%',height:'100%',objectFit:'cover' }}/>
+              ? <Photo src={hospital.images.logo} width={60} height={60} />
               : '🏥'}
           </div>
           <div style={{ flex:1,minWidth:0 }}>
@@ -255,11 +256,7 @@ export default function HospitalPage({ params }) {
                       transform: imgHover===i ? 'scale(1.02)' : 'scale(1)',
                     }}
                   >
-                    <img
-                      src={img}
-                      alt={`Gallery ${i+1}`}
-                      style={{ width:'100%',height:'100%',objectFit:'cover' }}
-                    />
+                    <Photo src={img} alt={`Gallery ${i+1}`} width={400} height={300} sizes="(max-width:640px) 100vw, 400px" />
                   </div>
                 ))
             }

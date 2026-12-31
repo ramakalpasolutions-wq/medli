@@ -226,7 +226,7 @@ const [locationOpen, setLocationOpen] = useState(false)
     borderRadius: 12,
     background: '#f8faff',
     padding: '7px 9px',
-    color: '#6366f1',
+    color: '#4f46e5',
     cursor: 'pointer',
     flexShrink: 1,
   }}

@@ -1,9 +1,20 @@
 import './globals.css'
 import './tailwind.theme.css'
+import { Inter } from 'next/font/google'
 import { SWRConfig } from 'swr'
 import { AuthProvider } from '@/context/AuthContext'
 import { ToastProvider } from '@/context/ToastContext'
 import { GoogleAnalytics } from "@next/third-parties/google";
+
+// Served from our own site, so the page never waits for Google Fonts.
+const inter = Inter({ subsets: ['latin'], display: 'swap', variable: '--font-inter' })
+
+// No maximum-scale: people with low vision need to be able to zoom.
+export const viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  themeColor: '#6366f1',
+}
 
 export const metadata = {
   title: 'MEDLI – Healthcare Platform',
@@ -13,25 +24,13 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en">
-      <head>
-        <meta
-          name="viewport"
-          content="width=device-width, initial-scale=1, maximum-scale=1"
-        />
-        <meta name="theme-color" content="#6366f1" />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap"
-          rel="stylesheet"
-        />
-      </head>
-
+    <html lang="en" className={inter.variable}>
       <body
         style={{
           margin: 0,
           padding: 0,
           fontFamily:
-            "'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+            "var(--font-inter), system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
           backgroundColor: '#f8fafc',
           color: '#0f172a',
           WebkitFontSmoothing: 'antialiased',

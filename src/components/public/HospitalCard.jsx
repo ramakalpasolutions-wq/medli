@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
+import Photo from '@/components/public/Photo'
 import {
   MapPin,
   Star,
@@ -46,9 +47,7 @@ export default function HospitalCard({ hospital }) {
       <div
         style={{
           height: 140,
-          background: hospital.images?.cover
-            ? `url(${hospital.images.cover}) center/cover`
-            : 'linear-gradient(135deg,#dbeafe,#c7d2fe)',
+          background: 'linear-gradient(135deg,#dbeafe,#c7d2fe)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -56,6 +55,12 @@ export default function HospitalCard({ hospital }) {
           flexShrink: 0,
         }}
       >
+        {hospital.images?.cover && (
+          <div style={{ position: 'absolute', inset: 0 }}>
+            <Photo src={hospital.images.cover} width={420} height={140} />
+          </div>
+        )}
+
         {!hospital.images?.cover && (
           <div
             style={{
@@ -152,7 +157,7 @@ export default function HospitalCard({ hospital }) {
           <p
             style={{
               fontSize: 12,
-              color: '#94a3b8',
+              color: '#64748b',
               margin: '3px 0 0',
               display: 'flex',
               alignItems: 'center',
@@ -170,7 +175,7 @@ export default function HospitalCard({ hospital }) {
             <span style={{ fontSize: 13, fontWeight: 700, color: '#1e293b' }}>
               {hospital.rating.average.toFixed(1)}
             </span>
-            <span style={{ fontSize: 11, color: '#94a3b8' }}>
+            <span style={{ fontSize: 11, color: '#64748b' }}>
               ({hospital.rating.count})
             </span>
           </div>

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import Navbar from '@/components/public/Navbar'
 import Footer from '@/components/public/Footer'
+import Photo from '@/components/public/Photo'
 import EmptyState from '@/components/ui/EmptyState'
 
 const fetcher = (url) =>
@@ -375,7 +376,7 @@ export default function DoctorPage({ params }) {
               }}
             >
               {doctor?.avatar ? (
-                <img src={doctor.avatar} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                <Photo src={doctor.avatar} width={96} height={96} />
               ) : (
                 <UserRound size={38} color="#6366f1" strokeWidth={2.2} />
               )}

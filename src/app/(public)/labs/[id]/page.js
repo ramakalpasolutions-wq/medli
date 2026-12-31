@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import Navbar from '@/components/public/Navbar'
 import Footer from '@/components/public/Footer'
+import Photo from '@/components/public/Photo'
 import Badge from '@/components/ui/Badge'
 import EmptyState from '@/components/ui/EmptyState'
 import { SkeletonCard } from '@/components/ui/Skeleton'
@@ -255,7 +256,7 @@ export default function LabDetailPage({ params }) {
           }}
         >
           {lab?.images?.cover && (
-            <img src={lab.images.cover} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            <Photo src={lab.images.cover} width={1280} height={240} sizes="100vw" priority />
           )}
           <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(to top,rgba(0,0,0,0.6),rgba(0,0,0,0.1))' }} />
 
@@ -288,7 +289,7 @@ export default function LabDetailPage({ params }) {
               }}
             >
               {lab?.images?.logo ? (
-                <img src={lab.images.logo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                <Photo src={lab.images.logo} width={64} height={64} />
               ) : (
                 <TestTubeDiagonal size={26} color="#059669" strokeWidth={2.2} />
               )}

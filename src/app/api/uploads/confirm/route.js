@@ -137,7 +137,11 @@ export async function POST(request) {
       return successResponse({ key, purpose }, 'Report uploaded')
     }
 
-    const publicUrl = getPublicUrl(key)
+    // Covers, logos and avatars are replaced at the same address, so mark each
+    // upload: otherwise browsers and the image resizer keep showing the old one.
+    const publicUrl = purpose.endsWith('_gallery')
+      ? getPublicUrl(key)
+      : `${getPublicUrl(key)}?v=${Date.now()}`
 
     switch (purpose) {
 

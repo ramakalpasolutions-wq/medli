@@ -1,9 +1,15 @@
+import { IMAGE_HOSTS } from './src/lib/imageHosts.mjs';
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: false,
 
   
   
+
+  images: {
+    remotePatterns: IMAGE_HOSTS.map((hostname) => ({ protocol: 'https', hostname })),
+  },
 
   serverExternalPackages: [
     'bullmq',

@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
+import Photo from '@/components/public/Photo'
 import {
   MapPin,
   Star,
@@ -47,9 +48,7 @@ export default function LabCard({ lab }) {
       <div
         style={{
           height: 140,
-          background: lab.images?.cover
-            ? `url(${lab.images.cover}) center/cover`
-            : 'linear-gradient(135deg,#d1fae5,#a7f3d0)',
+          background: 'linear-gradient(135deg,#d1fae5,#a7f3d0)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -57,6 +56,12 @@ export default function LabCard({ lab }) {
           flexShrink: 0,
         }}
       >
+        {lab.images?.cover && (
+          <div style={{ position: 'absolute', inset: 0 }}>
+            <Photo src={lab.images.cover} width={420} height={140} />
+          </div>
+        )}
+
         {!lab.images?.cover && (
           <div
             style={{
@@ -181,7 +186,7 @@ export default function LabCard({ lab }) {
           <p
             style={{
               fontSize: 12,
-              color: '#94a3b8',
+              color: '#64748b',
               margin: '3px 0 0',
               display: 'flex',
               alignItems: 'center',
@@ -199,7 +204,7 @@ export default function LabCard({ lab }) {
             <span style={{ fontSize: 13, fontWeight: 700, color: '#1e293b' }}>
               {lab.rating.average.toFixed(1)}
             </span>
-            <span style={{ fontSize: 11, color: '#94a3b8' }}>
+            <span style={{ fontSize: 11, color: '#64748b' }}>
               ({lab.rating.count})
             </span>
           </div>

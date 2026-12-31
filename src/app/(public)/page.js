@@ -5,7 +5,9 @@ import { useRouter } from 'next/navigation'
 import useSWR from 'swr'
 import Navbar from '@/components/public/Navbar'
 import Footer from '@/components/public/Footer'
+import Photo from '@/components/public/Photo'
 import { useGeoLocation } from '@/hooks/useGeoLocation'
+import { usePublicStats, countLabel } from '@/hooks/usePublicStats'
 import {
   Building2, FlaskConical, Stethoscope, Video,
   Shield, Heart, Search, MapPin, Star, Zap,
@@ -65,7 +67,7 @@ function WordRotator() {
 }
 
 /* ─── Animated Counter ───────────────────────────────────────────────── */
-function AnimCounter({ target, suffix = '' }) {
+function AnimCounter({ target }) {
   const [count, setCount] = useState(0)
   const ref     = useRef(null)
   const started = useRef(false)
@@ -88,7 +90,7 @@ function AnimCounter({ target, suffix = '' }) {
     return () => obs.disconnect()
   }, [target])
 
-  return <span ref={ref}>{count.toLocaleString('en-IN')}{suffix}</span>
+  return <span ref={ref}>{count.toLocaleString('en-IN')}</span>
 }
 
 /* ─── Float Card (hero) ──────────────────────────────────────────────── */
@@ -155,7 +157,7 @@ function NearbyHospCard({ h, onClick }) {
     >
       <div style={{ position: 'relative', height: 128, background: 'linear-gradient(135deg,#dbeafe,#c7d2fe)', overflow: 'hidden' }}>
         {h.images?.cover
-          ? <img src={h.images.cover} alt={h.name} style={{ width: '100%', height: '100%', objectFit: 'cover', transform: hov ? 'scale(1.05)' : 'scale(1)', transition: 'transform .3s ease' }} />
+          ? <Photo src={h.images.cover} alt={h.name} width={288} height={128} style={{ transform: hov ? 'scale(1.05)' : 'scale(1)', transition: 'transform .3s ease' }} />
           : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <Building2 size={48} strokeWidth={1.5} color="#93c5fd" />
             </div>
@@ -169,14 +171,14 @@ function NearbyHospCard({ h, onClick }) {
         )}
         {h.images?.logo && (
           <div style={{ position: 'absolute', bottom: -18, left: 12, width: 38, height: 38, borderRadius: 10, background: '#fff', border: '2px solid #fff', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 12px rgba(0,0,0,0.1)', overflow: 'hidden' }}>
-            <img src={h.images.logo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            <Photo src={h.images.logo} width={38} height={38} />
           </div>
         )}
       </div>
       <div style={{ padding: '24px 14px 14px' }}>
         <h3 style={{ fontSize: 14, fontWeight: 700, color: '#0f172a', margin: '0 0 4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{h.name}</h3>
         {h.address?.city && (
-          <p style={{ fontSize: 11, color: '#94a3b8', margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: 4 }}>
+          <p style={{ fontSize: 11, color: '#64748b', margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: 4 }}>
             <MapPin size={10} strokeWidth={2} color="#94a3b8" />
             {h.address.city}
           </p>
@@ -185,15 +187,15 @@ function NearbyHospCard({ h, onClick }) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 8 }}>
             <Star size={12} strokeWidth={0} fill="#f59e0b" color="#f59e0b" />
             <span style={{ fontSize: 12, fontWeight: 700, color: '#92400e' }}>{h.rating.average.toFixed(1)}</span>
-            <span style={{ fontSize: 11, color: '#94a3b8' }}>({h.rating.count})</span>
+            <span style={{ fontSize: 11, color: '#64748b' }}>({h.rating.count})</span>
           </div>
         )}
         {h.departments?.length > 0 && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 10 }}>
             {h.departments.slice(0, 2).map((d) => (
-              <span key={d} style={{ fontSize: 10, fontWeight: 500, background: 'rgba(99,102,241,0.09)', color: '#6366f1', padding: '2px 8px', borderRadius: 100 }}>{d}</span>
+              <span key={d} style={{ fontSize: 10, fontWeight: 500, background: 'rgba(99,102,241,0.09)', color: '#4f46e5', padding: '2px 8px', borderRadius: 100 }}>{d}</span>
             ))}
-            {h.departments.length > 2 && <span style={{ fontSize: 10, color: '#94a3b8' }}>+{h.departments.length - 2}</span>}
+            {h.departments.length > 2 && <span style={{ fontSize: 10, color: '#64748b' }}>+{h.departments.length - 2}</span>}
           </div>
         )}
         <NearbyBtn color="blue" label="Book Now" />
@@ -218,7 +220,7 @@ function NearbyLabCard({ l, onClick }) {
     >
       <div style={{ position: 'relative', height: 128, background: 'linear-gradient(135deg,#d1fae5,#a7f3d0)', overflow: 'hidden' }}>
         {l.images?.cover
-          ? <img src={l.images.cover} alt={l.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+          ? <Photo src={l.images.cover} alt={l.name} width={288} height={128} />
           : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <FlaskConical size={48} strokeWidth={1.5} color="#6ee7b7" />
             </div>
@@ -231,7 +233,7 @@ function NearbyLabCard({ l, onClick }) {
           </div>
         )}
         {l.homeCollection?.enabled && (
-          <div style={{ position: 'absolute', top: 10, left: 10, background: '#10b981', color: '#fff', borderRadius: 100, padding: '3px 10px', fontSize: 10, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+          <div style={{ position: 'absolute', top: 10, left: 10, background: '#047857', color: '#fff', borderRadius: 100, padding: '3px 10px', fontSize: 10, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
             <Home size={10} strokeWidth={2.5} color="#fff" />
             Home Collection
           </div>
@@ -241,7 +243,7 @@ function NearbyLabCard({ l, onClick }) {
       <div style={{ padding: 14 }}>
         <h3 style={{ fontSize: 14, fontWeight: 700, color: '#0f172a', margin: '0 0 4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.name}</h3>
         {l.address?.city && (
-          <p style={{ fontSize: 11, color: '#94a3b8', margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: 4 }}>
+          <p style={{ fontSize: 11, color: '#64748b', margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: 4 }}>
             <MapPin size={10} strokeWidth={2} color="#94a3b8" />
             {l.address.city}
           </p>
@@ -255,7 +257,7 @@ function NearbyLabCard({ l, onClick }) {
         {l.certifications?.length > 0 && (
           <div style={{ display: 'flex', gap: 4, marginBottom: 10 }}>
             {l.certifications.slice(0, 2).map((c) => (
-              <span key={c} style={{ fontSize: 10, fontWeight: 600, background: 'rgba(16,185,129,0.1)', color: '#059669', padding: '2px 8px', borderRadius: 100 }}>{c}</span>
+              <span key={c} style={{ fontSize: 10, fontWeight: 600, background: 'rgba(16,185,129,0.1)', color: '#047857', padding: '2px 8px', borderRadius: 100 }}>{c}</span>
             ))}
           </div>
         )}
@@ -320,7 +322,7 @@ function QuickAction({ Icon, label, sub, href, color }) {
         <Icon size={28} strokeWidth={2} color={C.icon} />
       </div>
       <p style={{ fontSize: 14, fontWeight: 700, color: '#0f172a', margin: '0 0 4px' }}>{label}</p>
-      <p style={{ fontSize: 12, color: '#94a3b8', margin: 0 }}>{sub}</p>
+      <p style={{ fontSize: 12, color: '#64748b', margin: 0 }}>{sub}</p>
     </a>
   )
 }
@@ -418,7 +420,7 @@ function TestiCard({ name, role, avatar, text, rating, delay }) {
         </div>
         <div>
           <p style={{ fontSize: 13, fontWeight: 700, color: '#1e293b', margin: 0 }}>{name}</p>
-          <p style={{ fontSize: 11, color: '#94a3b8', margin: 0 }}>{role}</p>
+          <p style={{ fontSize: 11, color: '#64748b', margin: 0 }}>{role}</p>
         </div>
       </div>
     </div>
@@ -435,7 +437,7 @@ function NearbySection({ title, subtitle, viewHref, viewColor, children }) {
           <h2 style={{ fontSize: 'clamp(20px,3vw,26px)', fontWeight: 800, color: '#0f172a', margin: '0 0 4px' }}>
             {title}
           </h2>
-          <p style={{ fontSize: 13, color: '#94a3b8', margin: 0 }}>{subtitle}</p>
+          <p style={{ fontSize: 13, color: '#64748b', margin: 0 }}>{subtitle}</p>
         </div>
         <a href={viewHref} onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
           style={{
@@ -465,7 +467,7 @@ function LocationBanner({ onAllow, city }) {
     }}>
       <MapPin size={16} strokeWidth={2} color="#6366f1" style={{ flexShrink: 0 }} />
       <span style={{ fontSize: 13, color: '#475569', flex: 1, minWidth: 0 }}>
-        Showing results for <strong style={{ color: '#6366f1' }}>{city || 'default city'}</strong>.
+        Showing results for <strong style={{ color: '#4f46e5' }}>{city || 'default city'}</strong>.
         {' '}Enable location for accurate nearby results.
       </span>
       <button
@@ -495,8 +497,8 @@ function ErrorState({ type, onRetry }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, background: 'rgba(239,68,68,0.06)', border: '1px solid rgba(239,68,68,0.15)', borderRadius: 16, padding: 16 }}>
       <AlertTriangle size={20} strokeWidth={2} color="#ef4444" style={{ flexShrink: 0 }} />
-      <span style={{ fontSize: 13, color: '#ef4444', flex: 1 }}>Could not load nearby {type}.</span>
-      <button onClick={onRetry} style={{ fontSize: 12, fontWeight: 600, color: '#ef4444', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+      <span style={{ fontSize: 13, color: '#b91c1c', flex: 1 }}>Could not load nearby {type}.</span>
+      <button onClick={onRetry} style={{ fontSize: 12, fontWeight: 600, color: '#b91c1c', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
         <RefreshCw size={12} strokeWidth={2.5} color="#ef4444" /> Retry
       </button>
     </div>
@@ -515,8 +517,8 @@ function EmptyNearby({ type, href }) {
         <Icon size={22} strokeWidth={2} color={color} />
       </div>
       <div>
-        <p style={{ fontSize: 13, fontWeight: 500, color: '#94a3b8', margin: '0 0 4px' }}>No {type} found within 15km</p>
-        <a href={href} style={{ fontSize: 12, color: '#6366f1', textDecoration: 'none', fontWeight: 600 }}>Browse all {type} →</a>
+        <p style={{ fontSize: 13, fontWeight: 500, color: '#64748b', margin: '0 0 4px' }}>No {type} found within 15km</p>
+        <a href={href} style={{ fontSize: 12, color: '#4f46e5', textDecoration: 'none', fontWeight: 600 }}>Browse all {type} →</a>
       </div>
     </div>
   )
@@ -527,7 +529,7 @@ function SectionHeader({ badge, BadgeIcon, title, sub }) {
   return (
     <div style={{ textAlign: 'center', marginBottom: 'clamp(32px,5vw,56px)' }}>
       {badge && (
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.15)', borderRadius: 100, padding: '5px 16px', marginBottom: 16, fontSize: 12, fontWeight: 600, color: '#6366f1' }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.15)', borderRadius: 100, padding: '5px 16px', marginBottom: 16, fontSize: 12, fontWeight: 600, color: '#4f46e5' }}>
           {BadgeIcon && <BadgeIcon size={13} strokeWidth={2.5} color="#6366f1" />}
           {badge}
         </div>
@@ -562,7 +564,7 @@ function SearchSubmitBtn() {
 }
 
 /* ─── Stat Card ──────────────────────────────────────────────────────── */
-function StatCard({ value, suffix, label, Icon, iconBg, iconColor, delay }) {
+function StatCard({ value, label, Icon, iconBg, iconColor, delay }) {
   const [vis, setVis] = useState(false)
   const [hov, setHov] = useState(false)
   const ref = useRef(null)
@@ -592,15 +594,15 @@ function StatCard({ value, suffix, label, Icon, iconBg, iconColor, delay }) {
         <Icon size={26} strokeWidth={2} color={iconColor} />
       </div>
       <div style={{ fontSize: 'clamp(28px,4vw,40px)', fontWeight: 900, background: 'linear-gradient(135deg,#a5b4fc,#67e8f9)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text', letterSpacing: '-1px', marginBottom: 6 }}>
-        <AnimCounter target={value} suffix={suffix} />
+        {value === undefined ? '—' : <AnimCounter target={value} />}
       </div>
-      <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.55)', fontWeight: 500 }}>{label}</div>
+      <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.75)', fontWeight: 500 }}>{label}</div>
     </div>
   )
 }
 
 /* ─── CTA Block ──────────────────────────────────────────────────────── */
-function CtaBlock() {
+function CtaBlock({ patients }) {
   const [h1, setH1] = useState(false)
   const [h2, setH2] = useState(false)
   return (
@@ -612,7 +614,7 @@ function CtaBlock() {
           Ready to Book Your First Appointment?
         </h2>
         <p style={{ fontSize: 15, color: 'rgba(255,255,255,0.75)', maxWidth: 440, margin: '0 auto 32px', lineHeight: 1.7 }}>
-          Join 50,000+ patients who trust MEDLI. Takes less than 2 minutes.
+          {showPatients(patients) ? `Join ${countLabel(patients, 'patient')} on MEDLI. ` : ''}Takes less than 2 minutes.
         </p>
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
           <a href="/hospitals" onMouseEnter={() => setH1(true)} onMouseLeave={() => setH1(false)}
@@ -653,10 +655,10 @@ const STEPS = [
 ]
 
 const STATS = [
-  { value:500,   suffix:'+', label:'Hospitals',       Icon: Building2,    iconBg:'rgba(255,255,255,0.1)', iconColor:'#a5b4fc' },
-  { value:200,   suffix:'+', label:'Labs',            Icon: FlaskConical, iconBg:'rgba(255,255,255,0.1)', iconColor:'#6ee7b7' },
-  { value:2000,  suffix:'+', label:'Doctors',         Icon: Stethoscope,  iconBg:'rgba(255,255,255,0.1)', iconColor:'#a5b4fc' },
-  { value:50000, suffix:'+', label:'Patients Served', Icon: Users,        iconBg:'rgba(255,255,255,0.1)', iconColor:'#fca5a5' },
+  { key:'hospitals', label:'Hospitals', Icon: Building2,    iconBg:'rgba(255,255,255,0.1)', iconColor:'#a5b4fc' },
+  { key:'labs',      label:'Labs',      Icon: FlaskConical, iconBg:'rgba(255,255,255,0.1)', iconColor:'#6ee7b7' },
+  { key:'doctors',   label:'Doctors',   Icon: Stethoscope,  iconBg:'rgba(255,255,255,0.1)', iconColor:'#a5b4fc' },
+  { key:'patients',  label:'Patients',  Icon: Users,        iconBg:'rgba(255,255,255,0.1)', iconColor:'#fca5a5' },
 ]
 
 const TESTI = [
@@ -665,11 +667,13 @@ const TESTI = [
   { name:'Ananya Patel',  role:'Working Professional', avatar:'A', rating:5, text:'Online consultation saved me a hospital trip. Great video quality and very helpful doctor.' },
 ]
 
+// Sentences like "Trusted by … patients" name a number only once it says something.
+const showPatients = (n) => n >= 1000
+
 /* trust pills data */
 const TRUST_PILLS = [
   { Icon: Shield,   label: 'Verified Providers' },
   { Icon: Zap,      label: 'Instant Booking'    },
-  { Icon: Star,     label: '4.8 Avg Rating'     },
   { Icon: Lock,     label: 'Secure Payments'    },
 ]
 
@@ -679,6 +683,8 @@ const TRUST_PILLS = [
 export default function HomePage() {
   const router = useRouter()
   const geo    = useGeoLocation()
+  const stats  = usePublicStats()
+  const pills  = stats?.rating ? [...TRUST_PILLS, { Icon: Star, label: `${stats.rating.toFixed(1)} Avg Rating` }] : TRUST_PILLS
 
   const [query,         setQuery]         = useState('')
   const [mounted,       setMounted]       = useState(false)
@@ -771,7 +777,7 @@ const nearbyLab  = nearbyLabResp?.labs       || []
                 {/* Badge */}
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: 'rgba(255,255,255,0.1)', backdropFilter: 'blur(10px)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 100, padding: '6px 16px', marginBottom: 28 }}>
                   <CheckCircle size={14} strokeWidth={2.5} color="rgba(255,255,255,0.85)" />
-                  <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255,255,255,0.85)' }}>Trusted by 50,000+ patients across India</span>
+                  <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255,255,255,0.85)' }}>{showPatients(stats?.patients) ? `Trusted by ${countLabel(stats.patients, 'patient')} across India` : 'Hospitals, labs and doctors in one place'}</span>
                 </div>
 
                 {/* Headline */}
@@ -801,6 +807,7 @@ const nearbyLab  = nearbyLabResp?.labs       || []
                       type="text" value={query} onChange={(e) => setQuery(e.target.value)}
                       onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)}
                       placeholder="Search hospitals, labs, doctors..."
+                      aria-label="Search hospitals, labs and doctors"
                       style={{ flex: 1, fontSize: 14, color: '#0f172a', background: 'transparent', border: 'none', outline: 'none', fontFamily: 'inherit', minHeight: 36 }}
                     />
                   </div>
@@ -814,7 +821,7 @@ const nearbyLab  = nearbyLabResp?.labs       || []
                       ? <Loader2 size={14} strokeWidth={2} color="#94a3b8" style={{ animation: 'spin-ring .8s linear infinite' }} />
                       : <MapPin size={14} strokeWidth={2} color="#6366f1" />
                     }
-                    <span style={{ fontSize: 11, color: '#94a3b8', maxWidth: 80, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <span style={{ fontSize: 11, color: '#64748b', maxWidth: 80, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {geo.address ? geo.address.split(',')[0] : geo.loading ? 'Detecting...' : 'Near me'}
                     </span>
                   </div>
@@ -824,7 +831,7 @@ const nearbyLab  = nearbyLabResp?.labs       || []
 
                 {/* Trust pills */}
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                  {TRUST_PILLS.map((b) => (
+                  {pills.map((b) => (
                     <div key={b.label} style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'rgba(255,255,255,0.65)', fontSize: 12, fontWeight: 500 }}>
                       <b.Icon size={13} strokeWidth={2.5} color="rgba(255,255,255,0.65)" />
                       {b.label}
@@ -843,14 +850,14 @@ const nearbyLab  = nearbyLabResp?.labs       || []
                       <Building2 size={22} strokeWidth={2} color="#2563eb" />
                     </div>
                     <div>
-                      <p style={{ fontSize: 13, fontWeight: 700, color: '#1e293b', margin: 0 }}>500+ Hospitals</p>
-                      <p style={{ fontSize: 11, color: '#94a3b8', margin: 0 }}>Verified and rated</p>
+                      <p style={{ fontSize: 13, fontWeight: 700, color: '#1e293b', margin: 0 }}>{stats?.hospitals ? countLabel(stats.hospitals, 'Hospital') : 'Hospitals'}</p>
+                      <p style={{ fontSize: 11, color: '#64748b', margin: 0 }}>Verified and rated</p>
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 2, alignItems: 'center' }}>
-                    {[1,2,3,4,5].map((s) => <Star key={s} size={12} strokeWidth={0} fill="#f59e0b" color="#f59e0b" />)}
-                    <span style={{ fontSize: 11, color: '#94a3b8', marginLeft: 4 }}>4.8 avg</span>
-                  </div>
+                  {stats?.rating ? <div style={{ display: 'flex', gap: 2, alignItems: 'center' }}>
+                    {[1,2,3,4,5].map((n) => <Star key={n} size={12} strokeWidth={0} fill={n <= Math.round(stats.rating) ? '#f59e0b' : '#e2e8f0'} />)}
+                    <span style={{ fontSize: 11, color: '#64748b', marginLeft: 4 }}>{stats.rating.toFixed(1)} avg</span>
+                  </div> : null}
                 </FloatCard>
 
                 <FloatCard delay={0.8} style={{ top: 130, left: 0, width: 228 }}>
@@ -860,10 +867,10 @@ const nearbyLab  = nearbyLabResp?.labs       || []
                     </div>
                     <div>
                       <p style={{ fontSize: 13, fontWeight: 700, color: '#1e293b', margin: 0 }}>Home Collection</p>
-                      <p style={{ fontSize: 11, color: '#94a3b8', margin: 0 }}>Lab tests at your door</p>
+                      <p style={{ fontSize: 11, color: '#64748b', margin: 0 }}>Lab tests at your door</p>
                     </div>
                   </div>
-                  <div style={{ background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.15)', borderRadius: 10, padding: '6px 12px', fontSize: 11, color: '#059669', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div style={{ background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.15)', borderRadius: 10, padding: '6px 12px', fontSize: 11, color: '#047857', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
                     <CheckCircle size={12} strokeWidth={2.5} color="#059669" />
                     Free pickup · Same-day reports
                   </div>
@@ -875,8 +882,8 @@ const nearbyLab  = nearbyLabResp?.labs       || []
                       <Video size={22} strokeWidth={2} color="#7c3aed" />
                     </div>
                     <div>
-                      <p style={{ fontSize: 13, fontWeight: 700, color: '#1e293b', margin: 0 }}>online  Consult</p>
-                      <p style={{ fontSize: 11, color: '#94a3b8', margin: 0 }}>Talk to doctors live</p>
+                      <p style={{ fontSize: 13, fontWeight: 700, color: '#1e293b', margin: 0 }}>Online Consult</p>
+                      <p style={{ fontSize: 11, color: '#64748b', margin: 0 }}>Talk to doctors live</p>
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -884,7 +891,7 @@ const nearbyLab  = nearbyLabResp?.labs       || []
                       <div style={{ position: 'absolute', inset: 0, borderRadius: '50%', background: '#10b981', animation: 'dot-ping 1.5s ease infinite' }} />
                       <div style={{ width: 10, height: 10, borderRadius: '50%', background: '#10b981', position: 'relative' }} />
                     </div>
-                    <span style={{ fontSize: 11, color: '#64748b' }}>2,000+ doctors online</span>
+                    <span style={{ fontSize: 11, color: '#64748b' }}>{stats?.doctors ? `${countLabel(stats.doctors, 'doctor')} on MEDLI` : 'Doctors on MEDLI'}</span>
                   </div>
                 </FloatCard>
               </div>
@@ -924,7 +931,7 @@ const nearbyLab  = nearbyLabResp?.labs       || []
           {!mounted || geo.loading ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, background: 'rgba(99,102,241,0.05)', border: '1px solid rgba(99,102,241,0.1)', borderRadius: 16, padding: 16 }}>
               <Loader2 size={20} strokeWidth={2} color="#6366f1" style={{ animation: 'spin-ring .8s linear infinite', flexShrink: 0 }} />
-              <span style={{ fontSize: 13, color: '#6366f1' }}>Detecting your location...</span>
+              <span style={{ fontSize: 13, color: '#4f46e5' }}>Detecting your location...</span>
             </div>
           ) : hospLoad ? (
             <SkeletonRow />
@@ -968,7 +975,7 @@ const nearbyLab  = nearbyLabResp?.labs       || []
           {!mounted || geo.loading ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, background: 'rgba(16,185,129,0.05)', border: '1px solid rgba(16,185,129,0.1)', borderRadius: 16, padding: 16 }}>
               <Loader2 size={20} strokeWidth={2} color="#10b981" style={{ animation: 'spin-ring .8s linear infinite', flexShrink: 0 }} />
-              <span style={{ fontSize: 13, color: '#10b981' }}>Detecting your location...</span>
+              <span style={{ fontSize: 13, color: '#047857' }}>Detecting your location...</span>
             </div>
           ) : labLoad ? (
             <SkeletonRow />
@@ -1005,10 +1012,10 @@ const nearbyLab  = nearbyLabResp?.labs       || []
           <div style={{ maxWidth: 1280, margin: '0 auto', padding: '0 clamp(16px,3vw,32px)', position: 'relative', zIndex: 1 }}>
             <div style={{ textAlign: 'center', marginBottom: 48 }}>
               <h2 style={{ fontSize: 'clamp(24px,4vw,36px)', fontWeight: 800, color: '#fff', marginBottom: 8, letterSpacing: '-0.5px' }}>Numbers That Speak</h2>
-              <p style={{ fontSize: 14, color: 'rgba(255,255,255,0.5)' }}>Growing every day with your trust</p>
+              <p style={{ fontSize: 14, color: 'rgba(255,255,255,0.75)' }}>Growing every day with your trust</p>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 'clamp(16px,3vw,32px)' }}>
-              {STATS.map((s, i) => <StatCard key={s.label} {...s} delay={i * 100} />)}
+              {STATS.map(({ key, ...s }, i) => <StatCard key={key} {...s} value={stats?.[key]} delay={i * 100} />)}
             </div>
           </div>
         </section>
@@ -1026,7 +1033,7 @@ const nearbyLab  = nearbyLabResp?.labs       || []
         {/* ══════════ CTA ══════════ */}
         <section style={{ padding: 'clamp(32px,6vw,72px) 0' }}>
           <div style={{ maxWidth: 1000, margin: '0 auto', padding: '0 clamp(16px,3vw,32px)' }}>
-            <CtaBlock />
+            <CtaBlock patients={stats?.patients} />
           </div>
         </section>
 
