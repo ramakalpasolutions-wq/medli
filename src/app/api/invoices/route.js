@@ -1,4 +1,6 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }     from '@/lib/prisma'
+import { getRegionScope, entitiesInScope } from '@/lib/utils/regionScope'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import {
   getPaginationParams,
@@ -35,19 +37,22 @@ export async function GET(request) {
           where:  { adminUserId: user.userId },
           select: { id: true },
         })
-        if (hospital) {
-          where.entityType = 'hospital'
-          where.entityId   = hospital.id
-        }
+        if (!hospital) return errorResponse('No hospital is linked to this account', 403)
+        where.entityType = 'hospital'
+        where.entityId   = hospital.id
       } else if (user.role === 'lab_admin') {
         const lab = await prisma.lab.findFirst({
           where:  { adminUserId: user.userId },
           select: { id: true },
         })
-        if (lab) {
-          where.entityType = 'lab'
-          where.entityId   = lab.id
-        }
+        if (!lab) return errorResponse('No lab is linked to this account', 403)
+        where.entityType = 'lab'
+        where.entityId   = lab.id
+      } else if (user.role === 'regional_manager') {
+        Object.assign(where, entitiesInScope(await getRegionScope(user)))
+      } else if (user.role !== 'super_admin') {
+        // Doctors and anyone else: only invoices made out to them.
+        where.userId = user.userId
       }
 
       if (type) where.type = type
@@ -70,7 +75,7 @@ export async function GET(request) {
 
     } catch (error) {
       console.error('[GET /api/invoices]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

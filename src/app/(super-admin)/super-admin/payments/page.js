@@ -764,11 +764,11 @@ export default function PaymentsPage() {
 
           <VerifyBtn
 
-            onClick={() => handleVerify(row.cashfreePaymentId)}
+            onClick={() => handleVerify(row.cashfreeOrderId)}
 
-            loading={verifyingId === row.cashfreePaymentId}
+            loading={verifyingId === row.cashfreeOrderId}
 
-            disabled={!row.cashfreePaymentId}
+            disabled={!row.cashfreeOrderId}
 
           />
 

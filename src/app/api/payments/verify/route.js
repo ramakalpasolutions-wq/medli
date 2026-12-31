@@ -1,11 +1,15 @@
 // src/app/api/payments/verify/route.js
 
+import { apiError } from '@/lib/utils/apiError'
 import { NextResponse } from 'next/server'
 
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { cashfreeRequest } from '@/lib/utils/cashfree'
-import { queueBookingConfirmationEmail } from '@/lib/services/notification.service'
+import {
+  queueBookingConfirmationEmail,
+  notifyStaffBookingConfirmed,
+} from '@/lib/services/notification.service'
 import { guardSlotBeforeConfirm } from '@/lib/services/slot-guard.service'
 
 import {
@@ -858,6 +862,11 @@ export async function POST(request) {
       updatedBooking.id
     )
 
+    // Push to hospital admin / lab admin / doctor (never throws).
+    await notifyStaffBookingConfirmed({
+      bookingId: updatedBooking.id,
+    })
+
     // Online consultations need a Google Meet link.
     await queueMeetLinkForBooking(
       updatedBooking
@@ -983,28 +992,6 @@ export async function POST(request) {
       }
     )
 
-    return NextResponse.json(
-      {
-        success: false,
-
-        error:
-          error?.message ||
-          'Payment verification failed',
-      },
-      {
-        status:
-          error?.status &&
-          Number(
-            error.status
-          ) >= 400 &&
-          Number(
-            error.status
-          ) < 600
-            ? Number(
-                error.status
-              )
-            : 500,
-      }
-    )
+    return apiError(error, 'Payment verification failed')
   }
 }

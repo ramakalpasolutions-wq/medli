@@ -1,3 +1,4 @@
+import { getSetting } from '@/lib/utils/platformSettings'
 import { prisma } from '@/lib/prisma'
 import { cache } from '@/lib/cache'
 
@@ -19,7 +20,6 @@ import {
 // DEFAULT SLOT DURATIONS
 // ============================================================
 
-const DEFAULT_DOCTOR_SLOT_MINUTES = 10
 const DEFAULT_LAB_SLOT_MINUTES = 30
 
 
@@ -352,7 +352,7 @@ export async function createBooking({
       finalEndTime =
         deriveEndTime(
           start,
-          DEFAULT_DOCTOR_SLOT_MINUTES
+          (await getSetting('slot_rules')).defaultSlotDuration
         )
     }
 

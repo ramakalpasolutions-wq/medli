@@ -1380,7 +1380,7 @@ export default function SettlementsPage() {
 >
   <div>
     <p style={{ fontSize: 12, color: '#64748b', margin: '0 0 6px' }}>Date Range</p>
-    <DateRangePicker value={range} onChange={setRange} />
+    <DateRangePicker value={range} onChange={(r) => { setRange(r); setPage(1) }} />
   </div>
 
   <div

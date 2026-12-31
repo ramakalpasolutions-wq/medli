@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { NextResponse }  from 'next/server'
 import { withRateLimit } from '@/lib/middleware/rateLimit.middleware'
 import { validatePhone } from '@/lib/utils/validators'
@@ -39,10 +40,7 @@ export async function POST(request) {
 
     } catch (error) {
       console.error('[POST /api/auth/otp/resend]', error)
-      return NextResponse.json(
-        { success: false, error: 'Internal server error' },
-        { status: 500 }
-      )
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

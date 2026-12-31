@@ -117,9 +117,28 @@ export function sleep(ms) {
 
 export function getPaginationParams(page = 1, limit = 20) {
   const p = Math.max(1, parseInt(page, 10) || 1)
-  const l = Math.min(100, Math.max(1, parseInt(limit, 10) || 20))
+  const l = Math.min(200, Math.max(1, parseInt(limit, 10) || 20))
   const skip = (p - 1) * l
   return { skip, take: l, page: p, limit: l }
+}
+
+/**
+ * Text typed into a search box, made safe for a Prisma `contains` filter.
+ * On MongoDB that filter is a regular expression, so "(" or "+91" would
+ * otherwise crash the query.
+ */
+export function escapeSearch(text) {
+  return String(text || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** "+91 91000 00004" → "9100000004". Empty when it isn't a phone search. */
+export function phoneSearchDigits(text) {
+  const raw = String(text || '').trim()
+  if (!/^[+\d\s()-]+$/.test(raw)) return ''
+  let digits = raw.replace(/\D/g, '')
+  if (raw.startsWith('+91') || (digits.length > 10 && digits.startsWith('91'))) digits = digits.slice(2)
+  else if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1)
+  return digits.length >= 3 ? digits : ''
 }
 
 export function buildPaginationMeta(total, page, limit) {
@@ -154,15 +173,11 @@ function istNow() {
  * Equivalent to new Date(y, m, d, h, min, s, ms) but in IST.
  */
 function istDate(year, month, day, hours = 0, minutes = 0, seconds = 0, ms = 0) {
-  // Create the date string in IST and parse it with an explicit +05:30 offset
-  const y = String(year)
-  const mo = String(month + 1).padStart(2, '0')
-  const d = String(day).padStart(2, '0')
-  const h = String(hours).padStart(2, '0')
-  const mi = String(minutes).padStart(2, '0')
-  const s = String(seconds).padStart(2, '0')
-  const milli = String(ms).padStart(3, '0')
-  return new Date(`${y}-${mo}-${d}T${h}:${mi}:${s}.${milli}+05:30`)
+  // Date.UTC rolls over like `new Date(y, m, d)` does: month -1 is last
+  // December, day 0 is the last day of the month before. IST is UTC+5:30.
+  return new Date(
+    Date.UTC(year, month, day, hours, minutes, seconds, ms) - 330 * 60 * 1000
+  )
 }
 
 /**
@@ -250,9 +265,13 @@ export function getDateRange(preset, dateFrom, dateTo) {
       return { from: startOf(from), to: endOf(today) }
     }
     case 'custom': {
-      const from = dateFrom ? new Date(dateFrom) : startOf(today)
-      const to = dateTo ? new Date(dateTo) : endOf(today)
-      return { from, to }
+      // Whole IST days: the last day counts up to 23:59, not just midnight.
+      const from = dateFrom ? new Date(dateFrom) : today
+      const to = dateTo ? new Date(dateTo) : today
+      if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+        throw new Error('Invalid date range')
+      }
+      return { from: startOf(from), to: endOf(to) }
     }
     default: {
       const from = new Date(today)
@@ -361,6 +380,8 @@ export default {
   deepClone,
   sleep,
   getPaginationParams,
+  escapeSearch,
+  phoneSearchDigits,
   buildPaginationMeta,
   getDateRange,
   getIstDateString,

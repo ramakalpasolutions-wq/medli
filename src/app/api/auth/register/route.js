@@ -1,5 +1,6 @@
 // C:\projects\medli2\src\app\api\auth\register\route.js
 
+import { apiError } from '@/lib/utils/apiError'
 import { NextResponse }                              from 'next/server'
 import { prisma }                                    from '@/lib/prisma'
 import { hashPassword }                              from '@/lib/utils/encryption'
@@ -234,10 +235,7 @@ export async function POST(request) {
         )
       }
 
-      return NextResponse.json(
-        { success: false, error: 'Internal server error' },
-        { status: 500 }
-      )
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

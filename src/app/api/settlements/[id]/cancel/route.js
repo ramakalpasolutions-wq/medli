@@ -1,4 +1,6 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }         from '@/lib/prisma'
+import { canViewEntityRecord } from '@/lib/utils/entityAccess'
 import { verifyAuth }     from '@/lib/middleware/auth.middleware'
 import { checkRole }      from '@/lib/middleware/rbac.middleware'
 import { logAdminAction } from '@/lib/middleware/audit.middleware'
@@ -25,6 +27,9 @@ export async function POST(request, { params }) {
 
       if (!settlement) {
         return errorResponse('Settlement not found', 404)
+      }
+      if (!(await canViewEntityRecord(user, settlement))) {
+        return errorResponse('Access denied', 'FORBIDDEN', 403)
       }
 
       // ✅ Allow cancel for any non-final status
@@ -70,11 +75,8 @@ export async function POST(request, { params }) {
       )
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[POST /api/settlements/[id]/cancel]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

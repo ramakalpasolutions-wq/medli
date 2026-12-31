@@ -1,8 +1,16 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }         from '@/lib/prisma'
 import { verifyAuth }     from '@/lib/middleware/auth.middleware'
 import { checkRole }      from '@/lib/middleware/rbac.middleware'
 import { logAdminAction } from '@/lib/middleware/audit.middleware'
-import { sanitizeInput }  from '@/lib/utils/validators'
+import { canViewUser }    from '@/lib/utils/entityAccess'
+import { hasPhoneProof, clearOtpProof } from '@/lib/utils/otpProof'
+import {
+  sanitizeInput,
+  sanitizePhone,
+  validatePhone,
+  validateEmail,
+} from '@/lib/utils/validators'
 import {
   successResponse,
   errorResponse,
@@ -11,42 +19,18 @@ import {
 
 export function OPTIONS() { return handleOptions() }
 
+const ROLES = ['user', 'doctor', 'hospital_admin', 'lab_admin', 'regional_manager', 'super_admin']
+
 /* ─────────────────────────────────────────────────────────────────────────
    GET /api/users/[id] — Get single user
 ───────────────────────────────────────────────────────────────────────── */
-// Find this in src/app/api/users/[id]/route.js — GET handler
-
 export async function GET(request, { params }) {
   return verifyAuth(request, async (req, user) => {
     try {
       const { id } = await params
 
-      // ✅ Allow: self, super_admin, regional_manager, OR hospital_admin/lab_admin viewing their staff
-      const isSelfOrAdmin =
-        user.userId === id ||
-        user.role   === 'super_admin' ||
-        user.role   === 'regional_manager'
-
-      const isHospitalOrLabAdmin =
-        user.role === 'hospital_admin' || user.role === 'lab_admin'
-
-      if (!isSelfOrAdmin && !isHospitalOrLabAdmin) {
-        return errorResponse('Access denied', 403)
-      }
-
-      // If hospital_admin/lab_admin, verify they're viewing a doctor/staff in their own hospital/lab
-      if (!isSelfOrAdmin && isHospitalOrLabAdmin) {
-        const targetUser = await prisma.user.findUnique({
-          where:  { id },
-          select: { role: true },
-        })
-
-        if (!targetUser) return errorResponse('User not found', 404)
-
-        // Only allow viewing doctors (for hospital_admin) — not other admins/customers
-        if (user.role === 'hospital_admin' && targetUser.role !== 'doctor') {
-          return errorResponse('Access denied', 403)
-        }
+      if (!(await canViewUser(user, id))) {
+        return errorResponse('Access denied', 'FORBIDDEN', 403)
       }
 
       const found = await prisma.user.findUnique({
@@ -64,7 +48,7 @@ export async function GET(request, { params }) {
 
     } catch (error) {
       console.error('[GET /api/users/[id]]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }
@@ -77,14 +61,15 @@ export async function PUT(request, { params }) {
     try {
       const { id } = await params
 
-      // ✅ Use user.userId (not user.id)
-      if (
-        user.userId !== id &&
-        user.role  !== 'super_admin' &&
-        user.role  !== 'regional_manager'
-      ) {
-        return errorResponse('Access denied', 403)
+      if (user.userId !== id && user.role !== 'super_admin') {
+        return errorResponse('Access denied', 'FORBIDDEN', 403)
       }
+
+      const current = await prisma.user.findUnique({
+        where:  { id },
+        select: { id: true, phone: true, email: true, role: true },
+      })
+      if (!current) return errorResponse('User not found', 'NOT_FOUND', 404)
 
       const body = await request.json()
       const updateData = {}
@@ -99,6 +84,7 @@ export async function PUT(request, { params }) {
         const email = sanitizeInput(body.email || '').trim().toLowerCase()
 
         if (email) {
+          if (!validateEmail(email)) return errorResponse('Enter a valid email address', 'VALIDATION_ERROR', 400)
           const existing = await prisma.user.findFirst({
             where: { email, NOT: { id } },
             select: { id: true },
@@ -114,8 +100,21 @@ export async function PUT(request, { params }) {
       }
 
       if (body.phone !== undefined) {
-        const phone = sanitizeInput(body.phone || '').replace(/\D/g, '')
+        const phone = sanitizePhone(body.phone)
+        const changed = phone !== (current.phone || '')
         if (phone) {
+          if (!validatePhone(phone)) {
+            return errorResponse('Enter a valid 10-digit phone number', 'VALIDATION_ERROR', 400)
+          }
+          // The phone number is the login. Its owner proves the new one with
+          // an OTP (/api/auth/otp/verify, purpose "verify_only").
+          if (changed && user.role !== 'super_admin' && !(await hasPhoneProof(phone))) {
+            return errorResponse(
+              'Verify the new phone number with an OTP before changing it',
+              'OTP_REQUIRED',
+              400
+            )
+          }
           const existing = await prisma.user.findFirst({
             where: { phone, NOT: { id } },
             select: { id: true },
@@ -124,8 +123,8 @@ export async function PUT(request, { params }) {
             return errorResponse('Phone already exists', 409)
           }
           updateData.phone = phone
-        } else {
-          updateData.phone = null
+        } else if (changed) {
+          return errorResponse('Phone number cannot be removed: it is used to log in', 'VALIDATION_ERROR', 400)
         }
       }
 
@@ -133,6 +132,10 @@ export async function PUT(request, { params }) {
 
       // Only super_admin can change role
       if (body.role !== undefined && user.role === 'super_admin') {
+        if (!ROLES.includes(body.role)) return errorResponse('Invalid role', 'VALIDATION_ERROR', 400)
+        if (user.userId === id && body.role !== current.role) {
+          return errorResponse('You cannot change your own role', 'VALIDATION_ERROR', 400)
+        }
         updateData.role = body.role
       }
 
@@ -147,6 +150,14 @@ export async function PUT(request, { params }) {
         },
       })
 
+      if (updateData.phone && updateData.phone !== current.phone) {
+        await clearOtpProof({ phone: updateData.phone })
+      }
+      if (user.userId !== id) {
+        logAdminAction(request, user, 'USER_UPDATED', 'User', id, { fields: Object.keys(updateData) })
+          .catch((e) => console.warn('[audit]', e?.message))
+      }
+
       return successResponse(updated, 'User updated successfully')
 
     } catch (error) {
@@ -154,7 +165,7 @@ export async function PUT(request, { params }) {
       if (error.code === 'P2002') {
         return errorResponse('Duplicate field — email or phone already in use', 409)
       }
-      return errorResponse(error.message || 'Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }
@@ -196,6 +207,13 @@ export async function DELETE(request, { params }) {
         }).catch(() => {})
       }
 
+      if (existing.role === 'doctor') {
+        await prisma.doctor.updateMany({ where: { userId: id }, data: { userId: null } })
+      }
+      if (existing.role === 'regional_manager') {
+        await prisma.region.updateMany({ where: { managerId: id }, data: { managerId: null } })
+      }
+
       await prisma.user.delete({ where: { id } })
 
       logAdminAction(
@@ -210,11 +228,8 @@ export async function DELETE(request, { params }) {
       return successResponse({ id }, 'User deleted successfully')
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[DELETE /api/users/[id]]', error)
-      return errorResponse('Failed to delete user', 500)
+      return apiError(error, 'Failed to delete user')
     }
   })
 }

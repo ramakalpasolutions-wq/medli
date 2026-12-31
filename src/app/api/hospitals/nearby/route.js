@@ -1,6 +1,8 @@
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
+import { escapeSearch } from '@/lib/utils/helpers'
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import { cache } from '@/lib/cache'
 import { cityKey, hasCoordinates } from '@/lib/utils/geocode'
@@ -151,12 +153,12 @@ export async function GET(request) {
             // Match the saved city. Only look at the street line when no
             // city was saved ("Guntur Road, Narasaraopet" isn't in Guntur).
             OR: [
-              { address: { is: { city: { contains: city, mode: 'insensitive' } } } },
+              { address: { is: { city: { contains: escapeSearch(city), mode: 'insensitive' } } } },
               {
                 address: {
                   is: {
                     OR: [{ city: null }, { city: '' }],
-                    line1: { contains: city, mode: 'insensitive' },
+                    line1: { contains: escapeSearch(city), mode: 'insensitive' },
                   },
                 },
               },
@@ -188,6 +190,6 @@ export async function GET(request) {
     return successResponse(payload, 'Nearby hospitals')
   } catch (err) {
     console.error('[Hospitals Nearby] FATAL:', err.message)
-    return errorResponse('Failed to fetch nearby hospitals', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to fetch nearby hospitals')
   }
 }

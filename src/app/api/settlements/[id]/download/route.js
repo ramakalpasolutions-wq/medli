@@ -1,4 +1,6 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }     from '@/lib/prisma'
+import { canViewEntityRecord } from '@/lib/utils/entityAccess'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole }  from '@/lib/middleware/rbac.middleware'
 import {
@@ -25,6 +27,9 @@ export async function GET(request, { params }) {
 
       if (!settlement) {
         return errorResponse('Settlement not found', 404)
+      }
+      if (!(await canViewEntityRecord(user, settlement))) {
+        return errorResponse('Access denied', 'FORBIDDEN', 403)
       }
 
       // Build CSV
@@ -69,11 +74,8 @@ export async function GET(request, { params }) {
       })
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[GET /api/settlements/[id]/download]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

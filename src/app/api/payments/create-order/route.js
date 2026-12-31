@@ -1,5 +1,6 @@
 // src/app/api/payments/create-order/route.js
 
+import { apiError } from '@/lib/utils/apiError'
 import { NextResponse } from 'next/server'
 
 import { prisma } from '@/lib/prisma'
@@ -174,6 +175,31 @@ export async function POST(request) {
           status: 400,
         }
       )
+    }
+
+    // Native app: optional deep link Cashfree returns to after payment.
+    // Only the app's own scheme is accepted; the web flow is unchanged.
+    let appReturnUrl = null
+
+    if (body?.returnUrl !== undefined && body?.returnUrl !== null) {
+      const candidate =
+        typeof body.returnUrl === 'string' ? body.returnUrl.trim() : ''
+
+      if (
+        !candidate.startsWith('medli://') ||
+        candidate.length > 500 ||
+        /\s/.test(candidate)
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'returnUrl must be a medli:// app link',
+          },
+          { status: 400 }
+        )
+      }
+
+      appReturnUrl = candidate
     }
 
     if (body?.cashfreeEnvironment !== undefined) {
@@ -608,6 +634,7 @@ export async function POST(request) {
 
       order_meta: {
         return_url:
+          appReturnUrl ||
           `${callbackBaseUrl}/user/bookings/${booking.id}?order_id={order_id}`,
 
         notify_url:
@@ -1036,17 +1063,6 @@ export async function POST(request) {
     )
 
 
-    return NextResponse.json(
-      {
-        success: false,
-
-        error:
-          error?.message ||
-          'Failed to create Cashfree payment order',
-      },
-      {
-        status: 500,
-      }
-    )
+    return apiError(error, 'Failed to create Cashfree payment order')
   }
 }

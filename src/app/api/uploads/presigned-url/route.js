@@ -1,4 +1,5 @@
 // src/app/api/uploads/presigned-url/route.js
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }                from '@/lib/prisma'
 import { verifyAuth }            from '@/lib/middleware/auth.middleware'
 import { getPresignedUploadUrl, R2Keys } from '@/lib/utils/cloudflare'
@@ -8,6 +9,7 @@ import {
   canManageDoctor,
   canManageLabBooking,
 } from '@/lib/utils/entityAccess'
+import { labWorkError } from '@/lib/utils/bookingRules'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
 import crypto from 'crypto'
 
@@ -78,10 +80,12 @@ export async function GET(request) {
         }
         const booking = await prisma.booking.findUnique({
           where:  { id: entityId },
-          select: { id: true, type: true, labId: true },
+          select: { id: true, type: true, labId: true, status: true, paymentStatus: true },
         }).catch(() => null)
         if (!booking) return errorResponse('Booking not found', 'NOT_FOUND', 404)
         if (!(await canManageLabBooking(user, booking))) return forbidden()
+        const blocked = labWorkError(booking)
+        if (blocked) return errorResponse(blocked, 'INVALID_STATUS', 409)
         key = R2Keys.labReport(booking.id, `report-${filename}.pdf`)
         break
       }
@@ -103,6 +107,6 @@ export async function GET(request) {
     return successResponse(result, 'Presigned URL generated')
   } catch (err) {
     console.error('[Presigned URL]', err.message)
-    return errorResponse('Failed to generate presigned URL', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to generate presigned URL')
   }
 }

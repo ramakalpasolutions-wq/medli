@@ -213,12 +213,13 @@ export default function BookingsPage() {
           <option value="confirmed">Confirmed</option>
           <option value="completed">Completed</option>
           <option value="cancelled">Cancelled</option>
-          <option value="pending_payment">Pending</option>
+          <option value="no_show">No show</option>
+          <option value="created,pending_payment">Unpaid</option>
         </FilterSelect>
       </div>
 
       <div style={{ marginBottom: 16 }}>
-        <DateRangePicker value={dateRange} onChange={setDateRange} />
+        <DateRangePicker value={dateRange} onChange={(r) => { setDateRange(r); setPage(1) }} />
       </div>
 
       <DataTable columns={columns} data={data?.bookings || []} loading={isLoading} page={page} totalPages={data?.pagination?.totalPages || 1} onPageChange={setPage} />

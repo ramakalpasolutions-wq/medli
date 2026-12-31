@@ -1,7 +1,11 @@
+import { apiError } from '@/lib/utils/apiError'
 import { NextResponse } from 'next/server'
 import { prisma }       from '@/lib/prisma'
 import { verifyAuth }   from '@/lib/middleware/auth.middleware'
 import { checkRole }    from '@/lib/middleware/rbac.middleware'
+import { getDateRange } from '@/lib/utils/helpers'
+import { REVENUE_BOOKING_WHERE, OPEN_SETTLEMENT_STATUSES } from '@/lib/utils/payout'
+import { getRegionScope, bookingsInScope, entitiesInScope } from '@/lib/utils/regionScope'
 import { cache }        from '@/lib/cache'
 import {
   successResponse,
@@ -20,8 +24,15 @@ export async function GET(request) {
       const cached   = await cache.get(cacheKey)
       if (cached) return successResponse(cached)
 
-      const now   = new Date()
-      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+      const { from: today } = getDateRange('today') // midnight in India
+
+      // Regional managers see their own region's numbers only.
+      const scope       = await getRegionScope(user)
+      const inBookings  = scope ? bookingsInScope(scope) : {}
+      const inHospitals = scope ? { id: { in: scope.hospitalIds } } : {}
+      const inLabs      = scope ? { id: { in: scope.labIds } } : {}
+      const inDoctors   = scope ? { hospitalId: { in: scope.hospitalIds } } : {}
+      const inMoney     = scope ? entitiesInScope(scope) : {}
 
       // ── Overview counts ─────────────────────────────────────────────
       const [
@@ -32,23 +43,26 @@ export async function GET(request) {
         totalBookings,
         confirmedBookings,
       ] = await Promise.all([
-        prisma.user.count(),
-        prisma.hospital.count({ where: { isApproved: true } }),
-        prisma.lab.count({ where: { isApproved: true } }),
-        prisma.doctor.count({ where: { isVerified: true } }),
-        prisma.booking.count(),
-        prisma.booking.count({ where: { status: 'confirmed' } }),
+        scope
+          ? prisma.booking.findMany({ where: inBookings, distinct: ['userId'], select: { userId: true } }).then((r) => r.length)
+          : prisma.user.count(),
+        prisma.hospital.count({ where: { ...inHospitals, isApproved: true } }),
+        prisma.lab.count({ where: { ...inLabs, isApproved: true } }),
+        prisma.doctor.count({ where: { ...inDoctors, isVerified: true } }),
+        prisma.booking.count({ where: inBookings }),
+        prisma.booking.count({ where: { ...inBookings, status: 'confirmed' } }),
       ])
 
       // ── Today stats ─────────────────────────────────────────────────
       const [todayBookings, todayRevenue] = await Promise.all([
         prisma.booking.count({
-          where: { createdAt: { gte: today } },
+          where: { ...inBookings, createdAt: { gte: today } },
         }),
         prisma.booking.findMany({
           where:  {
-            createdAt:     { gte: today },
-            paymentStatus: 'paid',
+            ...inBookings,
+            ...REVENUE_BOOKING_WHERE,
+            createdAt: { gte: today },
           },
           select: { totalAmount: true },
         }).then((b) => b.reduce((s, x) => s + (Number(x.totalAmount) || 0), 0)),
@@ -61,14 +75,15 @@ export async function GET(request) {
         pendingSettlements,
         pendingRefunds,
       ] = await Promise.all([
-        prisma.hospital.count({ where: { isApproved: false } }),
-        prisma.lab.count({ where: { isApproved: false } }),
-        prisma.settlement.count({ where: { status: 'pending' } }),
-        prisma.refund.count({ where: { status: 'pending' } }),
+        prisma.hospital.count({ where: { ...inHospitals, isApproved: false } }),
+        prisma.lab.count({ where: { ...inLabs, isApproved: false } }),
+        prisma.settlement.count({ where: { ...inMoney, status: { in: OPEN_SETTLEMENT_STATUSES } } }),
+        scope ? 0 : prisma.refund.count({ where: { status: { in: ['pending', 'processing', 'failed'] } } }),
       ])
 
       // ── Recent bookings ─────────────────────────────────────────────
       const recentBookingsRaw = await prisma.booking.findMany({
+        where:   inBookings,
         take:    10,
         orderBy: { createdAt: 'desc' },
         select: {
@@ -98,6 +113,7 @@ export async function GET(request) {
       // ── Bookings by status ──────────────────────────────────────────
       const statusGroups = await prisma.booking.groupBy({
         by:      ['status'],
+        where:   inBookings,
         _count:  { status: true },
       })
       const bookingsByStatus = statusGroups.map((g) => ({
@@ -128,17 +144,14 @@ export async function GET(request) {
         bookingsByStatus,
       }
 
-      // Cache for 60 seconds
-      await cache.set(cacheKey, result, 60)
+      // Short cache: enough for a burst of refreshes, never stale for long
+      await cache.set(cacheKey, result, 15)
 
       return successResponse(result)
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[GET /api/analytics/dashboard]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

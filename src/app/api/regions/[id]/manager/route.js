@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole } from '@/lib/middleware/rbac.middleware'
@@ -12,6 +13,7 @@ export async function PATCH(request, { params }) {
   try {
     const { id } = await params
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     checkRole(user, 'super_admin')
 
     const body = await request.json()
@@ -61,9 +63,6 @@ export async function PATCH(request, { params }) {
     return successResponse(updated, 'Region manager assigned')
   } catch (err) {
     console.error('[Region Manager]', err.message)
-    if (err.message.includes('Access denied') || err.message.includes('token')) {
-      return errorResponse(err.message, 'AUTH_ERROR', 403)
-    }
-    return errorResponse('Failed to assign manager', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to assign manager')
   }
 }

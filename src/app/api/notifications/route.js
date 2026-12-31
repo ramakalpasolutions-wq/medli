@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }     from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole }  from '@/lib/middleware/rbac.middleware'
@@ -134,11 +135,8 @@ export async function GET(request) {
       )
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[GET /api/notifications]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }
@@ -175,7 +173,7 @@ export async function DELETE(request) {
       return successResponse({ deletedCount: bookings.length }, 'Notifications cleared')
     } catch (error) {
       console.error('[DELETE /api/notifications]', error)
-      return errorResponse('Could not clear notifications', 500)
+      return apiError(error, 'Could not clear notifications')
     }
   })
 }

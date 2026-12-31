@@ -331,7 +331,7 @@ export default function RegionalBookingsPage() {
       </div>
 
       <div style={{ marginBottom: 16 }}>
-        <DateRangePicker value={dateRange} onChange={setDateRange} />
+        <DateRangePicker value={dateRange} onChange={(r) => { setDateRange(r); setPage(1) }} />
       </div>
 
       <DataTable

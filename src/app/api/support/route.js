@@ -1,3 +1,5 @@
+import { escapeSearch, phoneSearchDigits } from '@/lib/utils/helpers'
+import { apiError } from '@/lib/utils/apiError'
 import { NextResponse } from 'next/server'
 import { withAuth } from '@/lib/middleware/auth.middleware'
 import { prisma } from '@/lib/prisma'
@@ -55,7 +57,7 @@ export async function POST(request) {
         )
       }
 
-      const allowedRoles = ['user', 'doctor', 'hospital_admin', 'lab_admin']
+      const allowedRoles = ['user', 'doctor', 'hospital_admin', 'lab_admin', 'regional_manager']
       if (!allowedRoles.includes(me.role)) {
         return NextResponse.json(
           { success: false, error: 'This role cannot submit support tickets' },
@@ -135,10 +137,7 @@ export async function POST(request) {
       })
     } catch (error) {
       console.error('[POST /api/support]', error)
-      return NextResponse.json(
-        { success: false, error: error?.message || 'Failed to submit support request' },
-        { status: 500 }
-      )
+      return apiError(error, 'Failed to submit support request')
     }
   })
 }
@@ -188,11 +187,11 @@ export async function GET(request) {
 
       if (search) {
         where.OR = [
-          { name: { contains: search, mode: 'insensitive' } },
-          { email: { contains: search, mode: 'insensitive' } },
-          { phone: { contains: search, mode: 'insensitive' } },
-          { subject: { contains: search, mode: 'insensitive' } },
-          { message: { contains: search, mode: 'insensitive' } },
+          { name: { contains: escapeSearch(search), mode: 'insensitive' } },
+          { email: { contains: escapeSearch(search), mode: 'insensitive' } },
+          { phone: { contains: phoneSearchDigits(search) || escapeSearch(search) } },
+          { subject: { contains: escapeSearch(search), mode: 'insensitive' } },
+          { message: { contains: escapeSearch(search), mode: 'insensitive' } },
         ]
       }
 
@@ -207,10 +206,7 @@ export async function GET(request) {
       })
     } catch (error) {
       console.error('[GET /api/support]', error)
-      return NextResponse.json(
-        { success: false, error: error?.message || 'Failed to fetch tickets' },
-        { status: 500 }
-      )
+      return apiError(error, 'Failed to fetch tickets')
     }
   })
 }

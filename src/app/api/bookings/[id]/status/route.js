@@ -1,5 +1,7 @@
 
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
+import { closeVisitError, labStepError } from '@/lib/utils/bookingRules'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { queueMeetLinkForBooking } from '@/lib/services/booking-notification.service'
 import {
@@ -241,6 +243,11 @@ export async function PATCH(request, { params }) {
         )
       }
 
+      if (['completed', 'no_show'].includes(body.status)) {
+        const early = closeVisitError(booking, body.status)
+        if (early) return errorResponse(early, 'TOO_EARLY', 409)
+      }
+
       updateData.status = body.status
 
       // Recheck ownership, old status, and paid state
@@ -289,6 +296,14 @@ export async function PATCH(request, { params }) {
           'INVALID_STATUS_TRANSITION',
           409
         )
+      }
+
+      if (booking.paymentStatus !== 'paid') {
+        return errorResponse('This appointment is not paid yet', 'PAYMENT_NOT_VERIFIED', 409)
+      }
+      if (['completed', 'no_show'].includes(body.status)) {
+        const early = closeVisitError(booking, body.status)
+        if (early) return errorResponse(early, 'TOO_EARLY', 409)
       }
 
       updateData.status = body.status
@@ -341,6 +356,11 @@ export async function PATCH(request, { params }) {
           'INVALID_STATUS_TRANSITION',
           409
         )
+      }
+
+      const stepError = labStepError(booking, body.labStatus)
+      if (stepError) {
+        return errorResponse(stepError, 'INVALID_STATUS_TRANSITION', 409)
       }
 
       updateData.labStatus = body.labStatus
@@ -402,6 +422,29 @@ export async function PATCH(request, { params }) {
     // ======================================================
     // 9. UNAUTHORIZED ROLES
     // ======================================================
+
+
+      // Cancelling and refunding move money, so they only happen through the
+      // cancel button, never by overwriting the status here.
+      if (['cancelled', 'refunded'].includes(updateData.status) && updateData.status !== booking.status) {
+        return errorResponse('Use Cancel booking, so the refund is handled too', 'USE_CANCEL', 409)
+      }
+      if (['cancelled', 'refunded'].includes(booking.status)) {
+        return errorResponse('This booking is cancelled and cannot be changed', 'INVALID_STATUS_TRANSITION', 409)
+      }
+      if (booking.isSettled || booking.settlementId) {
+        return errorResponse('This booking is already paid out and cannot be changed', 'ALREADY_SETTLED', 409)
+      }
+      const paid = (updateData.paymentStatus || booking.paymentStatus) === 'paid'
+      if (['completed', 'no_show'].includes(updateData.status)) {
+        const problem = paid ? closeVisitError(booking, updateData.status) : 'This booking is not paid yet'
+        if (problem && !(booking.type === 'lab' && paid)) {
+          return errorResponse(problem, 'INVALID_STATUS_TRANSITION', 409)
+        }
+      }
+      if (updateData.labStatus === 'report_ready' && !booking.reportR2Key) {
+        return errorResponse('Upload the report first', 'INVALID_STATUS_TRANSITION', 409)
+      }
 
     } else {
       return errorResponse(
@@ -496,10 +539,6 @@ export async function PATCH(request, { params }) {
       )
     }
 
-    return errorResponse(
-      'Failed to update booking status',
-      'SERVER_ERROR',
-      500
-    )
+    return apiError(error, 'Failed to update booking status')
   }
 }

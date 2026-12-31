@@ -1,6 +1,9 @@
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
+import { canSeePlacePrivate, publicPlace } from '@/lib/utils/publicFields'
+import { placeInputError } from '@/lib/utils/placeInput'
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import { cache } from '@/lib/cache'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
@@ -18,24 +21,20 @@ export async function GET(request, { params }) {
     const { id } = await params
 
     const cacheKey = `lab:${id}`
-    const cached = await cache.get(cacheKey)
+    const cached   = await cache.get(cacheKey)
+    let lab = typeof cached === 'string' ? JSON.parse(cached) : cached
 
-    if (cached) {
-      const parsed = typeof cached === 'string' ? JSON.parse(cached) : cached
-      return successResponse(parsed, 'From cache')
-    }
-
-    const lab = await prisma.lab.findUnique({ where: { id } })
     if (!lab) {
-      return errorResponse('Lab not found', 'NOT_FOUND', 404)
+      lab = await prisma.lab.findUnique({ where: { id } })
+      if (!lab) return errorResponse('Lab not found', 'NOT_FOUND', 404)
+      await cache.set(cacheKey, JSON.stringify(lab), 300)
     }
 
-    await cache.set(cacheKey, JSON.stringify(lab), 300)
-
-    return successResponse(lab)
+    const canSee = await canSeePlacePrivate(await verifyAuth(request), 'lab', lab)
+    return successResponse(canSee ? lab : publicPlace(lab))
   } catch (err) {
     console.error('[Lab GET]', err.message)
-    return errorResponse('Failed to fetch lab', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to fetch lab')
   }
 }
 
@@ -43,6 +42,7 @@ async function updateLab(request, { params }) {
   try {
     const { id } = await params
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
 
     const authUserId = user.userId || user.id
 
@@ -60,6 +60,8 @@ async function updateLab(request, { params }) {
     }
 
     const body = await request.json()
+    const invalid = placeInputError(body)
+    if (invalid) return errorResponse(invalid, 'VALIDATION_ERROR', 400)
     const updateData = {}
 
     if (body.name !== undefined) {
@@ -129,15 +131,15 @@ async function updateLab(request, { params }) {
     }
 
     if (body.contactPhone !== undefined) {
-      updateData.contactPhone = body.contactPhone || null
+      updateData.contactPhone = sanitizeInput(body.contactPhone) || null
     }
 
     if (body.contactEmail !== undefined) {
-      updateData.contactEmail = body.contactEmail || null
+      updateData.contactEmail = sanitizeInput(body.contactEmail).toLowerCase() || null
     }
 
-    if (body.platformFeePercent !== undefined && user.role === 'super_admin') {
-      updateData.platformFeePercent = parseFloat(body.platformFeePercent)
+    if (![undefined, null, ''].includes(body.platformFeePercent) && user.role === 'super_admin') {
+      updateData.platformFeePercent = Number(body.platformFeePercent)
     }
 
     if (body.regionId !== undefined && user.role === 'super_admin') {
@@ -172,15 +174,8 @@ async function updateLab(request, { params }) {
   } catch (err) {
     console.error('[Lab Update]', err.message)
 
-    if (
-      err.message?.includes('Access denied') ||
-      err.message?.includes('token') ||
-      err.message?.includes('FORBIDDEN')
-    ) {
-      return errorResponse(err.message, 'AUTH_ERROR', 403)
-    }
 
-    return errorResponse('Failed to update lab', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to update lab')
   }
 }
 

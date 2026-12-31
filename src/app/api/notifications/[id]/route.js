@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
@@ -36,7 +37,7 @@ export async function DELETE(request, { params }) {
       return successResponse({ id }, 'Notification deleted')
     } catch (error) {
       console.error('[DELETE /api/notifications/:id]', error)
-      return errorResponse('Could not delete notification', 500)
+      return apiError(error, 'Could not delete notification')
     }
   })
 }

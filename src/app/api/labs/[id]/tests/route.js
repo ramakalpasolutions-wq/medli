@@ -1,5 +1,8 @@
+import { escapeSearch } from '@/lib/utils/helpers'
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
-import { guardSuperAdmin, guardLabManager } from '@/lib/middleware/guards'
+import { createLabTest } from '@/lib/utils/testInput'
+import { guardLabManager } from '@/lib/middleware/guards'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
 
 export function OPTIONS() {
@@ -42,8 +45,8 @@ export async function GET(request, { params }) {
 
     if (search) {
       where.OR = [
-        { name: { contains: search, mode: 'insensitive' } },
-        { code: { contains: search, mode: 'insensitive' } }
+        { name: { contains: escapeSearch(search), mode: 'insensitive' } },
+        { code: { contains: escapeSearch(search), mode: 'insensitive' } }
       ]
     }
 
@@ -68,7 +71,7 @@ export async function GET(request, { params }) {
 
   } catch (err) {
     console.error('[Lab Tests GET Error]', err.message)
-    return errorResponse('Failed to fetch tests', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to fetch tests')
   }
 }
 
@@ -81,58 +84,15 @@ export async function POST(request, { params }) {
     if (guard.response) return guard.response
     const body = await request.json()
 
-    const { 
-      name, 
-      code, 
-      category, 
-      parameters, 
-      price, 
-      discountedPrice, 
-      turnaroundTime, 
-      sampleType, 
-      preparationInstructions 
-    } = body
-
-    if (!name || !price) {
-      return errorResponse('Name and Price are required fields', 'BAD_REQUEST', 400)
-    }
-
-    // Generate unique code if not provided
-    const testCode = code ? code.toUpperCase().trim() : `CUST-${Math.random().toString(36).substring(2, 7).toUpperCase()}`
-
-    // Check for unique constraint violation manually before writing to MongoDB
-    const duplicatedCode = await prisma.test.findFirst({
-      where: { labId, code: testCode }
-    })
-
-    if (duplicatedCode) {
-      return errorResponse('A test with this code already exists in your lab inventory.', 'CONFLICT', 409)
-    }
-
-    const newTest = await prisma.test.create({
-      data: {
-        labId,
-        name,
-        code: testCode,
-        category: category || 'Custom tests',
-        parameters: parameters || [],
-        price: parseFloat(price),
-        discountedPrice: discountedPrice ? parseFloat(discountedPrice) : null,
-        turnaroundTime,
-        sampleType,
-        preparationInstructions,
-        isActive: true, // Auto-activate on creation
-        isCustom: true
-      }
-    })
+    const newTest = await createLabTest(labId, { ...body, category: body.category || 'Custom tests' })
 
     return successResponse({
       message: 'Custom test created successfully',
       test: newTest
-    }, 201)
+    }, 'Custom test created successfully', 201)
 
   } catch (err) {
     console.error('[Lab Tests POST Error]', err.message)
-    return errorResponse('Failed to create custom test', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to create custom test')
   }
 }

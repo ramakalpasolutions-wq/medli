@@ -1,4 +1,7 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }         from '@/lib/prisma'
+import { canViewEntityRecord } from '@/lib/utils/entityAccess'
+import { getTransferInstructions } from '@/lib/services/settlement.service'
 import { verifyAuth }     from '@/lib/middleware/auth.middleware'
 import { checkRole }      from '@/lib/middleware/rbac.middleware'
 import { logAdminAction } from '@/lib/middleware/audit.middleware'
@@ -23,38 +26,21 @@ export async function GET(request, { params }) {
         return errorResponse('Settlement not found', 404)
       }
 
-      // Role-based access
-      if (user.role === 'hospital_admin') {
-        const hospital = await prisma.hospital.findFirst({
-          where:  { adminUserId: user.userId },
-          select: { id: true },
-        })
-        if (!hospital || settlement.entityId !== hospital.id) {
-          return errorResponse('Access denied', 403)
-        }
-      } else if (user.role === 'lab_admin') {
-        const lab = await prisma.lab.findFirst({
-          where:  { adminUserId: user.userId },
-          select: { id: true },
-        })
-        if (!lab || settlement.entityId !== lab.id) {
-          return errorResponse('Access denied', 403)
-        }
-      } else {
-        checkRole(user,
-          'super_admin', 'regional_manager',
-          'hospital_admin', 'lab_admin',
-        )
+      if (!(await canViewEntityRecord(user, settlement))) {
+        return errorResponse('Access denied', 'FORBIDDEN', 403)
       }
 
-      return successResponse(settlement)
+      // The person making the transfer needs the full account number.
+      const transferInstructions =
+        user.role === 'super_admin' && settlement.status !== 'completed'
+          ? await getTransferInstructions(settlement)
+          : undefined
+
+      return successResponse({ ...settlement, ...(transferInstructions && { transferInstructions }) })
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[GET /api/settlements/[id]]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }
@@ -105,11 +91,8 @@ export async function PATCH(request, { params }) {
       return successResponse(updated, 'Settlement updated')
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[PATCH /api/settlements/[id]]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

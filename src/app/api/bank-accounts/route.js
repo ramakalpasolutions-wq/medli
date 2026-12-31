@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }      from '@/lib/prisma'
 import { verifyAuth }  from '@/lib/middleware/auth.middleware'
 import { encrypt, maskSensitive } from '@/lib/utils/encryption'
@@ -44,6 +45,7 @@ export async function GET(request) {
       if (user.role === 'super_admin') {
         if (entityType) where.entityType = entityType
         if (entityId)   where.entityId   = entityId
+        if (searchParams.get('isVerified') === 'false') where.isVerified = false
       } else {
         where.entityId   = user.userId
         where.entityType = 'user'
@@ -59,15 +61,27 @@ export async function GET(request) {
         prisma.bankAccount.count({ where }),
       ])
 
+      // Whose account is it? Show the name, not a database id.
+      const idsOf = (type) => accounts.filter((a) => a.entityType === type).map((a) => a.entityId)
+      const named = await Promise.all(
+        ['hospital', 'lab', 'user'].map((type) => {
+          const ids = idsOf(type)
+          return ids.length
+            ? prisma[type].findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })
+            : []
+        })
+      )
+      const names = Object.fromEntries(named.flat().map((e) => [e.id, e.name]))
+
       return paginatedResponse(
-        accounts.map(maskAccount),
+        accounts.map((a) => ({ ...maskAccount(a), entityName: names[a.entityId] || null })),
         buildPaginationMeta(total, page, limit),
         'accounts',
       )
 
     } catch (error) {
       console.error('[GET /api/bank-accounts]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }
@@ -108,7 +122,7 @@ export async function POST(request) {
 
     } catch (error) {
       console.error('[POST /api/bank-accounts]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

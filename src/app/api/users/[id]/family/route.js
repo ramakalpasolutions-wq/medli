@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }     from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import {
@@ -29,7 +30,7 @@ export async function GET(request, { params }) {
       return successResponse(profile?.familyMembers || [])
     } catch (error) {
       console.error('[GET /api/users/[id]/family]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }
@@ -81,7 +82,7 @@ export async function POST(request, { params }) {
       return successResponse(newMember, 'Family member added', 201)
     } catch (error) {
       console.error('[POST /api/users/[id]/family]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

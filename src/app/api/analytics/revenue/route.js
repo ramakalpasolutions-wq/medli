@@ -1,4 +1,7 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
+import { REVENUE_BOOKING_WHERE } from '@/lib/utils/payout'
+import { getRegionScope, bookingsInScope } from '@/lib/utils/regionScope'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { getDateRange, buildChartData } from '@/lib/utils/helpers'
 import {
@@ -28,8 +31,11 @@ export async function GET(request) {
 
       const bookingFilter = {
         createdAt: { gte: from, lte: to },
-        paymentStatus: 'paid',
+        ...REVENUE_BOOKING_WHERE,
       }
+
+      const scope = await getRegionScope(user)
+      if (scope) Object.assign(bookingFilter, bookingsInScope(scope))
 
       if (user.role === 'hospital_admin') {
         const hospital = await prisma.hospital.findFirst({
@@ -124,6 +130,7 @@ export async function GET(request) {
           totalPlatformFee,
           totalGst,
           totalBookings,
+          averageBooking: totalBookings ? totalRevenue / totalBookings : 0,
         },
         breakdown,
         chartData,
@@ -131,7 +138,7 @@ export async function GET(request) {
       })
     } catch (error) {
       console.error('[GET /api/analytics/revenue]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

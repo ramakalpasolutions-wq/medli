@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole } from '@/lib/middleware/rbac.middleware'
 import { cache } from '@/lib/cache'
@@ -9,6 +10,7 @@ export function OPTIONS() { return handleOptions() }
 export async function POST(request) {
   try {
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     checkRole(user, 'super_admin')
 
     const body = await request.json()
@@ -31,8 +33,6 @@ export async function POST(request) {
     return successResponse({ cleared: true, pattern: pattern || '*' }, 'Cache cleared')
   } catch (err) {
     console.error('[Cache Clear]', err.message)
-    if (err.message.includes('token') || err.message.includes('auth'))
-      return errorResponse(err.message, 'AUTH_ERROR', 401)
-    return errorResponse('Failed to clear cache', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to clear cache')
   }
 }

@@ -1,4 +1,7 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }     from '@/lib/prisma'
+import { getRegionScope, entitiesInScope } from '@/lib/utils/regionScope'
+import { initiateSettlement } from '@/lib/services/settlement.service'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole }  from '@/lib/middleware/rbac.middleware'
 import {
@@ -52,7 +55,7 @@ export async function GET(request) {
         const createdAt = {}
 
         if (from) {
-          const fromDate = new Date(`${from}T00:00:00.000Z`)
+          const fromDate = new Date(`${from}T00:00:00.000+05:30`)
           if (Number.isNaN(fromDate.getTime())) {
             return errorResponse('Invalid from date', 400)
           }
@@ -60,7 +63,7 @@ export async function GET(request) {
         }
 
         if (to) {
-          const toDate = new Date(`${to}T23:59:59.999Z`)
+          const toDate = new Date(`${to}T23:59:59.999+05:30`)
           if (Number.isNaN(toDate.getTime())) {
             return errorResponse('Invalid to date', 400)
           }
@@ -81,24 +84,25 @@ export async function GET(request) {
           select: { id: true, name: true },
         })
 
-        if (hospital) {
-          where.entityType = 'hospital'
-          where.entityId   = hospital.id
-        }
+        if (!hospital) return errorResponse('No hospital is linked to this account', 403)
+        where.entityType = 'hospital'
+        where.entityId   = hospital.id
       } else if (user.role === 'lab_admin') {
         const lab = await prisma.lab.findFirst({
           where:  { adminUserId: user.userId },
           select: { id: true, name: true },
         })
 
-        if (lab) {
-          where.entityType = 'lab'
-          where.entityId   = lab.id
-        }
+        if (!lab) return errorResponse('No lab is linked to this account', 403)
+        where.entityType = 'lab'
+        where.entityId   = lab.id
       } else if (entityId) {
         // super_admin / regional_manager — optional filter
         where.entityId = entityId
       }
+
+      const scope = await getRegionScope(user)
+      if (scope) where.AND = [entitiesInScope(scope)]
 
       const [settlements, total] = await Promise.all([
         prisma.settlement.findMany({
@@ -117,12 +121,9 @@ export async function GET(request) {
       )
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
 
       console.error('[GET /api/settlements]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }
@@ -137,45 +138,23 @@ export async function POST(request) {
       if (!body.entityType) return errorResponse('entityType is required', 400)
       if (!body.entityId)   return errorResponse('entityId is required', 400)
 
-      const { generateSettlementNumber } = await import('@/lib/utils/helpers')
-
-      const settlement = await prisma.settlement.create({
-        data: {
-          settlementNumber:    generateSettlementNumber(),
-          entityType:          body.entityType,
-          entityId:            body.entityId,
-          entityName:          body.entityName          || undefined,
-          periodFrom:          body.periodFrom ? new Date(body.periodFrom) : undefined,
-          periodTo:            body.periodTo   ? new Date(body.periodTo)   : undefined,
-          totalBookings:       Number(body.totalBookings)       || 0,
-          grossAmount:         Number(body.grossAmount)         || 0,
-          platformFee:         Number(body.platformFee)         || 0,
-          gst:                 Number(body.gst)                 || 0,
-          couponAbsorbed:      Number(body.couponAbsorbed)      || 0,
-          refundsDeducted:     Number(body.refundsDeducted)     || 0,
-          netSettlementAmount: Number(body.netSettlementAmount) || 0,
-          bankAccountId:       body.bankAccountId               || undefined,
-          beneficiaryName:     body.beneficiaryName             || undefined,
-          beneficiaryAccount:  body.beneficiaryAccount          || undefined,
-          beneficiaryIFSC:     body.beneficiaryIFSC             || undefined,
-          bankName:            body.bankName                    || undefined,
-          transferMode:        body.transferMode                || undefined,
-          bookingIds:          body.bookingIds                  || [],
-          notes:               body.notes                       || undefined,
-          status:              'pending',
-          initiatedBy:         user.userId,
-        },
+      // Amounts and bookings are always worked out here, never taken from
+      // the request, so a settlement can't be created for money not owed.
+      const { settlement } = await initiateSettlement({
+        entityType:  body.entityType,
+        entityId:    body.entityId,
+        periodFrom:  body.periodFrom,
+        periodTo:    body.periodTo,
+        initiatedBy: user.userId,
+        notes:       body.notes,
       })
 
       return successResponse(settlement, 'Settlement created', 201)
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
 
       console.error('[POST /api/settlements]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

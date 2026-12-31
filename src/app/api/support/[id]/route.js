@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { NextResponse } from 'next/server'
 import { withAuth } from '@/lib/middleware/auth.middleware'
 import { prisma } from '@/lib/prisma'
@@ -98,10 +99,7 @@ export async function PATCH(request, { params }) {
       })
     } catch (error) {
       console.error('[PATCH /api/support/[id]]', error)
-      return NextResponse.json(
-        { success: false, error: error?.message || 'Failed to update ticket' },
-        { status: 500 }
-      )
+      return apiError(error, 'Failed to update ticket')
     }
   })
 }

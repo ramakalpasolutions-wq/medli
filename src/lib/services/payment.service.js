@@ -292,7 +292,7 @@ async function _createInvoiceIfNotExists(booking) {
         discountedFee:       booking.discountedFee        || 0,
         platformFeePercent:  booking.platformFeePercent  || 0,
         platformFee:         booking.platformFee          || 0,
-        gstPercent:          booking.gstPercent          || 18,
+        gstPercent:          booking.gstPercent          ?? 18,
         gst:                 booking.gst                  || 0,
         subtotal:            booking.subtotal             || 0,
         adminCouponDiscount: booking.adminCouponDiscount  || 0,

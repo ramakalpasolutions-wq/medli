@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
 
@@ -17,6 +18,6 @@ export async function GET() {
     return successResponse({ hospitals, labs, doctors, patients })
   } catch (error) {
     console.error('[GET /api/public/stats]', error)
-    return errorResponse('Unable to load public statistics', 500)
+    return apiError(error, 'Unable to load public statistics')
   }
 }

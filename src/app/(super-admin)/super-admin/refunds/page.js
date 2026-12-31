@@ -494,7 +494,7 @@ function RefundDetail({ refund }) {
 
         <DetailRow label="Refund Amount" value={refund.refundAmount != null ? `₹${Number(refund.refundAmount).toLocaleString('en-IN')}` : '—'} />
 
-        <DetailRow label="Cancelled By" value={refund.cancelledBy} mono />
+        <DetailRow label="Cancelled By" value={refund.cancelledByName || refund.cancelledBy} mono />
 
         <DetailRow label="Reason" value={refund.reason} />
 
@@ -616,6 +616,28 @@ export default function RefundsPage() {
 
 
 
+  // Try a failed refund again, for the amount fixed at cancellation.
+  const handleRetry = async (refund) => {
+    if (!window.confirm(`Send the refund of ₹${refund.refundAmount} again?`)) return
+    setVerifyingId(refund.id)
+    try {
+      const res = await fetch(`/api/refunds/${refund.id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: '{}',
+      })
+      const json = await res.json()
+      if (json.success) toast.success('Refund started again')
+      else toast.error(json.error || 'Refund retry failed')
+      mutate()
+    } catch {
+      toast.error('Network error while retrying the refund')
+    } finally {
+      setVerifyingId(null)
+    }
+  }
+
   const columns = [
 
     {
@@ -736,6 +758,19 @@ export default function RefundsPage() {
 
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
 
+          {row.status === 'failed' && (
+            <button
+              type="button"
+              onClick={() => handleRetry(row)}
+              disabled={verifyingId === row.id}
+              style={{
+                padding: '6px 12px', borderRadius: 8, border: 'none', fontSize: 12, fontWeight: 600,
+                background: '#dc2626', color: '#fff', cursor: 'pointer',
+              }}
+            >
+              Retry
+            </button>
+          )}
           <ViewBtn onClick={() => setViewItem(row)} />
 
           <VerifyBtn

@@ -1,5 +1,6 @@
 // src/app/api/settlements/initiate/route.js
 
+import { apiError } from '@/lib/utils/apiError'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole } from '@/lib/middleware/rbac.middleware'
 import { logAdminAction } from '@/lib/middleware/audit.middleware'
@@ -13,6 +14,7 @@ export async function OPTIONS() {
 export async function POST(request) {
   try {
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     checkRole(user, 'super_admin')
 
     const body = await request.json()
@@ -58,6 +60,6 @@ export async function POST(request) {
       'Settlement initiated. Please complete the bank transfer and confirm with UTR number.'
     )
   } catch (err) {
-    return errorResponse(err.message, 'SETTLEMENT_ERROR', 400)
+    return apiError(err, 'Could not process the settlement')
   }
 }

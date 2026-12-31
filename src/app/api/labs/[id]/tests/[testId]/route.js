@@ -1,5 +1,7 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
-import { guardSuperAdmin, guardLabManager } from '@/lib/middleware/guards'
+import { updateLabTest } from '@/lib/utils/testInput'
+import { guardLabManager } from '@/lib/middleware/guards'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
 
 export function OPTIONS() {
@@ -23,36 +25,12 @@ export async function PATCH(request, { params }) {
       return errorResponse('Test not found in this lab', 'NOT_FOUND', 404)
     }
 
-    const updateData = {}
-
-    // Allow changing status
-    if (body.isActive !== undefined) {
-      updateData.isActive = !!body.isActive
-    }
-
-    // Allow overriding pricing
-    if (body.price !== undefined) {
-      updateData.price = parseFloat(body.price)
-    }
-
-    if (body.discountedPrice !== undefined) {
-      updateData.discountedPrice = body.discountedPrice ? parseFloat(body.discountedPrice) : null
-    }
-
-    // For custom tests, allow name/category edits
-    if (existingTest.isCustom) {
-      if (body.name) updateData.name = body.name
-      if (body.category) updateData.category = body.category
-      if (body.parameters) updateData.parameters = body.parameters
-      if (body.sampleType) updateData.sampleType = body.sampleType
-      if (body.preparationInstructions) updateData.preparationInstructions = body.preparationInstructions
-      if (body.turnaroundTime) updateData.turnaroundTime = body.turnaroundTime
-    }
-
-    const updated = await prisma.test.update({
-      where: { id: testId },
-      data: updateData
-    })
+    // Default tests keep MEDLI's name and details; the lab sets the price
+    // and whether it offers them.
+    const allowed = existingTest.isCustom
+      ? body
+      : { price: body.price, discountedPrice: body.discountedPrice, isActive: body.isActive }
+    const updated = await updateLabTest(existingTest, allowed)
 
     return successResponse({
       message: 'Test updated successfully',
@@ -61,6 +39,6 @@ export async function PATCH(request, { params }) {
 
   } catch (err) {
     console.error('[Lab Test Update PATCH]', err.message)
-    return errorResponse('Failed to update test config', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to update test config')
   }
 }

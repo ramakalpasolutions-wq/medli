@@ -1,11 +1,16 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
+import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import {
   successResponse,
   errorResponse,
   handleOptions,
 } from '@/lib/utils/apiResponse'
 import { cashfreeRequest } from '@/lib/utils/cashfree'
-import { queueBookingConfirmationEmail } from '@/lib/services/notification.service'
+import {
+  queueBookingConfirmationEmail,
+  notifyStaffBookingConfirmed,
+} from '@/lib/services/notification.service'
 import { guardSlotBeforeConfirm } from '@/lib/services/slot-guard.service'
 import { queueMeetLinkForBooking } from '@/lib/services/booking-notification.service'
 
@@ -18,6 +23,8 @@ export function OPTIONS() {
 export async function GET(request, context) {
   try {
     const { orderId } = await context.params
+    const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
 
     if (!orderId) {
       return errorResponse(
@@ -33,26 +40,36 @@ export async function GET(request, context) {
     // FIND LOCAL PAYMENT
     // ============================================================
 
-    const payment = await prisma.payment.findFirst({
+    const found = await prisma.payment.findFirst({
       where: {
         cashfreeOrderId: orderId,
       },
 
-      include: {
-        booking: true,
-      },
 
       orderBy: {
         createdAt: 'desc',
       },
     })
 
-    if (!payment) {
+    if (!found) {
       return errorResponse(
         'Payment not found',
         'NOT_FOUND',
         404
       )
+    }
+
+    if (user.role !== 'super_admin' && found.userId !== user.id) {
+      return errorResponse('Access denied', 'FORBIDDEN', 403)
+    }
+
+    // Payment and booking are linked by id only, so load the booking here.
+    const payment = {
+      ...found,
+      booking: await prisma.booking.findUnique({ where: { id: found.bookingId } }),
+    }
+    if (!payment.booking) {
+      return errorResponse('Booking not found', 'NOT_FOUND', 404)
     }
 
     // ============================================================
@@ -129,8 +146,7 @@ export async function GET(request, context) {
       )
 
       return errorResponse(
-        cashfreeError?.message ||
-          'Unable to fetch payment status from Cashfree',
+        'Unable to fetch payment status from Cashfree',
         'CASHFREE_ERROR',
         502
       )
@@ -282,6 +298,9 @@ export async function GET(request, context) {
         userId: booking.userId,
         bookingId: booking.bookingId,
       })
+
+      // Push to hospital admin / lab admin / doctor (never throws).
+      await notifyStaffBookingConfirmed({ bookingId: booking.id })
 
       // Online consultations need a Google Meet link.
       await queueMeetLinkForBooking(booking)
@@ -542,11 +561,6 @@ export async function GET(request, context) {
       }
     )
 
-    return errorResponse(
-      error?.message ||
-        'Internal server error',
-      'SERVER_ERROR',
-      500
-    )
+    return apiError(error, 'Something went wrong. Please try again.')
   }
 }

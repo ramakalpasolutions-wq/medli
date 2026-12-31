@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole } from '@/lib/middleware/rbac.middleware'
@@ -9,6 +10,7 @@ export function OPTIONS() { return handleOptions() }
 export async function POST(request) {
   try {
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     checkRole(user, 'super_admin')
 
     const body = await request.json()
@@ -19,18 +21,21 @@ export async function POST(request) {
     }
 
     const jobs = []
+    let recipients = 0
 
     if (channels?.includes('push')) {
       if (topic) {
         await pushQueue.add('broadcast_topic', { topic, title, body: message })
+        recipients += 1
         jobs.push({ channel: 'push', type: 'topic', topic })
       } else {
         // Get all user device tokens
         const users = await prisma.user.findMany({
-          where: targetRole ? { role: targetRole } : {},
+          where: { isBlocked: false, ...(targetRole ? { role: targetRole } : {}) },
           select: { id: true, devices: true },
         })
-        const tokens = users.flatMap((u) => (u.devices || []).map((d) => d.token))
+        const tokens = [...new Set(users.flatMap((u) => (u.devices || []).map((d) => d.token)))].filter(Boolean)
+        recipients += tokens.length
         if (tokens.length > 0) {
           await pushQueue.add('broadcast_tokens', { tokens, title, body: message })
           jobs.push({ channel: 'push', type: 'tokens', count: tokens.length })
@@ -55,12 +60,19 @@ export async function POST(request) {
           html: `<p>${message}</p>`,
         })
       }
-      jobs.push({ channel: 'email', count: users.length })
+      recipients += users.length
+      if (users.length) jobs.push({ channel: 'email', count: users.length })
     }
 
-    return successResponse({ jobs }, 'Broadcast queued')
+    // Never claim something was sent when nobody can receive it.
+    return successResponse(
+      { jobs, recipients },
+      recipients
+        ? 'Broadcast queued'
+        : 'Nobody could be reached: no phone in this group has notifications turned on yet.'
+    )
   } catch (err) {
     console.error('[Broadcast]', err.message)
-    return errorResponse('Failed to broadcast', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to broadcast')
   }
 }

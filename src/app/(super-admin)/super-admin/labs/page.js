@@ -489,7 +489,7 @@ function AddLabPanel({ onClose, onSaved }) {
         contactEmail: form.contactEmail || undefined,
         address: form.address,
         certifications: form.certifications.length > 0 ? form.certifications : ['Diagnostic Services'],
-        platformFeePercent: Number(form.platformFeePercent) || 8,
+        platformFeePercent: form.platformFeePercent === '' ? 8 : Number(form.platformFeePercent),
         homeCollection: {
           enabled: form.homeCollection.enabled,
           areaCoverage: areas,
@@ -1151,7 +1151,7 @@ function EditLabForm({ lab, onClose, onSaved }) {
         slug: form.slug.trim().toLowerCase(),
         contactPhone: form.contactPhone.trim() || null,
         contactEmail: form.contactEmail.trim().toLowerCase() || null,
-        platformFeePercent: Number(form.platformFeePercent) || 0,
+        platformFeePercent: form.platformFeePercent === '' ? 8 : Number(form.platformFeePercent),
         address: {
           line1: form.address.line1.trim(),
           city: form.address.city.trim(),

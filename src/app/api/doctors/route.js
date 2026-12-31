@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import {
   successResponse,
@@ -6,11 +7,14 @@ import {
   paginatedResponse,
 } from '@/lib/utils/apiResponse'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
+import { getRegionScope } from '@/lib/utils/regionScope'
+import { readDoctorInput } from '@/lib/utils/doctorInput'
 import { checkRole } from '@/lib/middleware/rbac.middleware'
 import { logAdminAction } from '@/lib/middleware/audit.middleware'
 import {
   getPaginationParams,
   buildPaginationMeta,
+  escapeSearch,
 } from '@/lib/utils/helpers'
 
 export function OPTIONS() {
@@ -44,7 +48,7 @@ export async function GET(request) {
 
     if (search) {
       where.OR = [
-        { name: { contains: search, mode: 'insensitive' } },
+        { name: { contains: escapeSearch(search), mode: 'insensitive' } },
       ]
     }
 
@@ -69,6 +73,13 @@ export async function GET(request) {
         return paginatedResponse([], buildPaginationMeta(0, page, limit), 'doctors')
       }
       where.hospitalId = { in: visibleHospitalIds }
+    }
+
+    const scope = await getRegionScope(user)
+    if (scope) {
+      where.hospitalId = hospitalId
+        ? { in: scope.hospitalIds.filter((id) => id === hospitalId) }
+        : { in: scope.hospitalIds }
     }
 
     // Hospital admins can only see doctors from their own hospital
@@ -123,11 +134,8 @@ export async function GET(request) {
       'doctors'
     )
   } catch (error) {
-    if (error.message?.includes('Access denied')) {
-      return errorResponse(error.message, 403)
-    }
     console.error('[GET /api/doctors]', error)
-    return errorResponse('Failed to fetch doctors', 500)
+    return apiError(error, 'Failed to fetch doctors')
   }
 }
 
@@ -138,18 +146,12 @@ export async function POST(request) {
       checkRole(user, 'super_admin', 'hospital_admin')
 
       const body = await request.json()
-      const {
-        hospitalId,
-        userId,
-        name,
-        specialization    = [],
-        qualifications    = [],
-        experience        = 0,
-        consultationTypes = ['offline'],
-        consultationFee   = { online: 0, offline: 0 },
-      } = body
+      const { hospitalId, userId } = body
+      const fields = readDoctorInput(
+        { specialization: [], qualifications: [], experience: 0, consultationTypes: ['offline'], consultationFee: {}, ...body },
+        { adding: true }
+      )
 
-      if (!name?.trim()) return errorResponse('Doctor name is required', 400)
       if (!hospitalId)   return errorResponse('hospitalId is required', 400)
 
       const hospital = await prisma.hospital.findUnique({
@@ -168,21 +170,20 @@ export async function POST(request) {
           select: { id: true, role: true },
         })
         if (!existingUser) return errorResponse('Linked user not found', 404)
+        // Only an unused doctor login can be attached, never a patient's or
+        // another admin's account.
+        if (existingUser.role !== 'doctor') {
+          return errorResponse('This account is not a doctor login', 'INVALID_USER', 409)
+        }
+        const linked = await prisma.doctor.findFirst({ where: { userId }, select: { id: true } })
+        if (linked) return errorResponse('This login already belongs to another doctor', 'DUPLICATE', 409)
       }
 
       const doctor = await prisma.doctor.create({
         data: {
           hospitalId,
           userId: userId || null,
-          name: name.trim(),
-          specialization,
-          qualifications,
-          experience: Number(experience) || 0,
-          consultationTypes,
-          consultationFee: {
-            online:  Number(consultationFee.online)  || 0,
-            offline: Number(consultationFee.offline) || 0,
-          },
+          ...fields,
           availability: [],
           exceptions: [],
           isVerified: true, // ✅ Auto-verified
@@ -192,16 +193,13 @@ export async function POST(request) {
 
       logAdminAction(
         request, user, 'DOCTOR_CREATED', 'Doctor', doctor.id,
-        { hospitalId, userId: userId || null, name: name.trim() }
+        { hospitalId, userId: userId || null, name: fields.name }
       ).catch((e) => console.warn('[audit]', e?.message))
 
       return successResponse(doctor, 'Doctor created successfully', 201)
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[POST /api/doctors]', error)
-      return errorResponse('Failed to create doctor', 500)
+      return apiError(error, 'Failed to create doctor')
     }
   })
 }

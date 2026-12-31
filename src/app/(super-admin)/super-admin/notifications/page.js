@@ -310,6 +310,11 @@ export default function NotificationsPage() {
       })
       const json = await res.json()
       if (json.success) {
+        if (json.data?.recipients === 0) {
+          toast.error(json.message)
+          setSending(false)
+          return
+        }
         toast.success('Broadcast queued successfully')
         setTitle('')
         setMessage('')

@@ -1,11 +1,15 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }         from '@/lib/prisma'
 import { verifyAuth }     from '@/lib/middleware/auth.middleware'
 import { checkRole }      from '@/lib/middleware/rbac.middleware'
 import { hashPassword }   from '@/lib/utils/encryption'
+import { canManageDoctor } from '@/lib/utils/entityAccess'
 import { logAdminAction } from '@/lib/middleware/audit.middleware'
 import {
   getPaginationParams,
   buildPaginationMeta,
+  escapeSearch,
+  phoneSearchDigits,
 } from '@/lib/utils/helpers'
 import {
   sanitizeInput,
@@ -21,14 +25,17 @@ import {
 
 export function OPTIONS() { return handleOptions() }
 
+const linkDoctor = (doctorId, userId) =>
+  prisma.doctor.update({ where: { id: doctorId }, data: { userId } })
+
 /* ─── GET /api/users — List users ────────────────────────────────────── */
 export async function GET(request) {
   return verifyAuth(request, async (req, user) => {
     try {
-      checkRole(user, 'super_admin', 'regional_manager')
+      checkRole(user, 'super_admin')
 
       const { searchParams } = new URL(request.url)
-      const search    = sanitizeInput(searchParams.get('search') || '')
+      const search    = sanitizeInput(searchParams.get('search') || '', 100)
       const role      = searchParams.get('role')      || ''
       const isBlocked = searchParams.get('isBlocked')
 
@@ -40,9 +47,9 @@ export async function GET(request) {
       const where = {}
       if (search) {
         where.OR = [
-          { name:  { contains: search, mode: 'insensitive' } },
-          { phone: { contains: search } },
-          { email: { contains: search, mode: 'insensitive' } },
+          { name:  { contains: escapeSearch(search), mode: 'insensitive' } },
+          { phone: { contains: phoneSearchDigits(search) || escapeSearch(search) } },
+          { email: { contains: escapeSearch(search), mode: 'insensitive' } },
         ]
       }
       if (role) where.role = role
@@ -70,11 +77,8 @@ export async function GET(request) {
         'users',
       )
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[GET /api/users]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }
@@ -87,7 +91,7 @@ export async function POST(request) {
       checkRole(user, 'super_admin', 'hospital_admin')
 
       const body = await request.json()
-      const { name, email, phone, password, role, hospitalId, labId } = body
+      const { name, email, phone, password, role, hospitalId, labId, doctorId } = body
 
       // ── Role-based restrictions ─────────────────────────────────────
       if (user.role === 'hospital_admin') {
@@ -133,6 +137,22 @@ export async function POST(request) {
         return errorResponse('labId is required for lab_admin', 400)
       }
 
+      // ── Login for a doctor who was added without one ────────────────
+      let targetDoctor = null
+      if (role === 'doctor' && doctorId) {
+        if (!(await canManageDoctor(user, doctorId))) {
+          return errorResponse('You can only manage your own doctors', 403)
+        }
+        targetDoctor = await prisma.doctor.findUnique({
+          where:  { id: doctorId },
+          select: { id: true, userId: true },
+        })
+        if (!targetDoctor) return errorResponse('Doctor not found', 404)
+        if (targetDoctor.userId) {
+          return errorResponse('This doctor already has a login', 'DUPLICATE', 409)
+        }
+      }
+
       // ── Normalize ────────────────────────────────────────────────────
       const cleanEmail = email ? email.toLowerCase().trim() : undefined
       const cleanPhone = phone ? String(phone).trim() : undefined
@@ -144,21 +164,33 @@ export async function POST(request) {
 
       const existing = await prisma.user.findFirst({
         where:  { OR: orClause },
-        select: { id: true, email: true, phone: true },
+        select: { id: true, email: true, phone: true, role: true, name: true },
       })
 
-          if (existing) {
-        // ✅ If a hospital_admin is adding a doctor and the user already exists,
-        // return the existing user so the doctor profile can be linked to them.
-        if (role === 'doctor' && user.role === 'hospital_admin') {
-          return successResponse(
-            existing,
-            'User already exists — linking doctor profile to existing account',
-            200
-          )
+      if (existing) {
+        // A doctor login whose profile was never saved (e.g. the second step
+        // failed) can be picked up again. Any other account must not be
+        // turned into this hospital's doctor.
+        if (role === 'doctor' && existing.role === 'doctor') {
+          const profile = await prisma.doctor.findFirst({
+            where:  { userId: existing.id },
+            select: { id: true },
+          })
+          if (!profile) {
+            if (targetDoctor) await linkDoctor(targetDoctor.id, existing.id)
+            return successResponse(
+              { id: existing.id, name: existing.name, email: existing.email, phone: existing.phone, role: existing.role },
+              'This doctor login already exists and will be used',
+              200
+            )
+          }
         }
-        const field = existing.email === cleanEmail ? 'email' : 'phone'
-        return errorResponse(`User with this ${field} already exists`, 409)
+        const field = cleanPhone && existing.phone === cleanPhone ? 'phone number' : 'email'
+        return errorResponse(
+          `This ${field} already belongs to another MEDLI account. Please use a different one.`,
+          'DUPLICATE',
+          409
+        )
       }
       // ── Verify hospital/lab exists & has no admin (for admin roles) ─
       if (role === 'hospital_admin' && hospitalId) {
@@ -238,6 +270,7 @@ export async function POST(request) {
             data:  { adminUserId: newUser.id },
           })
         }
+        if (targetDoctor) await linkDoctor(targetDoctor.id, newUser.id)
       } catch (linkErr) {
         console.error('[users] link failed:', linkErr?.message)
       }
@@ -257,11 +290,8 @@ export async function POST(request) {
       return successResponse(newUser, 'User created successfully', 201)
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[POST /api/users]', error)
-      return errorResponse(error.message || 'Failed to create user', 500)
+      return apiError(error, 'Failed to create user')
     }
   })
 }

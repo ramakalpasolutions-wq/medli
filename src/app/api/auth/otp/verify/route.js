@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { NextResponse }                              from 'next/server'
 import { withRateLimit }                             from '@/lib/middleware/rateLimit.middleware'
 import { prisma }                                    from '@/lib/prisma'
@@ -6,6 +7,7 @@ import { validatePhone, validateEmail }              from '@/lib/utils/validator
 import { verifyOtp, isReviewPhone }                  from '@/lib/utils/msg91'
 import { markOtpVerified }                           from '@/lib/utils/otpProof'
 import { verifyEmailOtp }                            from '@/lib/utils/emailOtp'
+import { checkStaffEntity }                          from '@/lib/utils/session'
 
 export async function POST(request) {
   return withRateLimit(request, 'otp', async () => {
@@ -139,6 +141,16 @@ export async function POST(request) {
         )
       }
 
+      // Same rule as password login: no access for a disabled or unapproved
+      // hospital / lab / doctor.
+      const entity = await checkStaffEntity(user)
+      if (!entity.ok) {
+        return NextResponse.json(
+          { success: false, error: entity.error, code: entity.code },
+          { status: entity.status }
+        )
+      }
+
       // Mark verified if not already
       if (!user.isVerified) {
         await prisma.user.update({
@@ -185,10 +197,7 @@ export async function POST(request) {
 
     } catch (error) {
       console.error('[POST /api/auth/otp/verify]', error)
-      return NextResponse.json(
-        { success: false, error: 'Internal server error' },
-        { status: 500 }
-      )
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

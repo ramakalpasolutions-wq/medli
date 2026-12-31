@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole } from '@/lib/middleware/rbac.middleware'
@@ -12,6 +13,7 @@ export async function GET(request, { params }) {
   try {
     const { id } = await params
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     checkRole(user, 'super_admin', 'regional_manager')
 
     const region = await prisma.region.findUnique({ where: { id } })
@@ -26,10 +28,7 @@ export async function GET(request, { params }) {
     return successResponse(region)
   } catch (err) {
     console.error('[Region GET]', err.message)
-    if (err.message.includes('Access denied') || err.message.includes('token')) {
-      return errorResponse(err.message, 'AUTH_ERROR', 403)
-    }
-    return errorResponse('Failed to fetch region', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to fetch region')
   }
 }
 
@@ -37,6 +36,7 @@ export async function PUT(request, { params }) {
   try {
     const { id } = await params
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     checkRole(user, 'super_admin')
 
     const region = await prisma.region.findUnique({ where: { id } })
@@ -57,9 +57,6 @@ export async function PUT(request, { params }) {
     return successResponse(updated, 'Region updated')
   } catch (err) {
     console.error('[Region PUT]', err.message)
-    if (err.message.includes('Access denied') || err.message.includes('token')) {
-      return errorResponse(err.message, 'AUTH_ERROR', 403)
-    }
-    return errorResponse('Failed to update region', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to update region')
   }
 }

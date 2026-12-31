@@ -1,6 +1,8 @@
+import { apiError } from '@/lib/utils/apiError'
 import { NextResponse }                              from 'next/server'
 import { verifyRefreshToken, generateAccessToken,
          generateRefreshToken }                      from '@/lib/utils/jwt'
+import { loadActiveUser }                            from '@/lib/utils/session'
 
 // NOTE: refreshToken is NOT stored in DB (no field on User model).
 // We use stateless JWT verification only.
@@ -30,12 +32,21 @@ export async function POST(request) {
       )
     }
 
-    // Generate new tokens
+    // Blocked accounts and disabled hospitals / labs cannot renew a session.
+    const session = await loadActiveUser(decoded.userId)
+    if (!session.ok) {
+      return NextResponse.json(
+        { success: false, error: session.error, code: session.code },
+        { status: session.status }
+      )
+    }
+
+    // Generate new tokens from the current account, not from the old token
     const payload = {
-      userId: decoded.userId,
-      role:   decoded.role,
-      phone:  decoded.phone,
-      email:  decoded.email,
+      userId: session.user.id,
+      role:   session.user.role,
+      phone:  session.user.phone,
+      email:  session.user.email,
     }
 
     const newAccessToken  = generateAccessToken(payload)
@@ -43,6 +54,9 @@ export async function POST(request) {
 
     const response = NextResponse.json({
       success:      true,
+      // The website and the app both read `data`; the top-level copies stay
+      // for older clients.
+      data:         { accessToken: newAccessToken, refreshToken: newRefreshToken },
       accessToken:  newAccessToken,
       refreshToken: newRefreshToken,
     })
@@ -66,9 +80,6 @@ export async function POST(request) {
 
   } catch (error) {
     console.error('[POST /api/auth/refresh-token]', error)
-    return NextResponse.json(
-      { success: false, error: 'Internal server error' },
-      { status: 500 }
-    )
+    return apiError(error, 'Something went wrong. Please try again.')
   }
 }

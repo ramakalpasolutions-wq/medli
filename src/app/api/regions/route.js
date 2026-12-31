@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }     from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole }  from '@/lib/middleware/rbac.middleware'
@@ -25,13 +26,15 @@ export async function GET(request) {
         new URL(request.url).searchParams.get('limit'),
       )
 
+      const where = user.role === 'regional_manager' ? { managerId: user.id } : {}
       const [regions, total] = await Promise.all([
         prisma.region.findMany({
+          where,
           skip,
           take,
           orderBy: { createdAt: 'desc' },
         }),
-        prisma.region.count(),
+        prisma.region.count({ where }),
       ])
 
       return paginatedResponse(
@@ -41,11 +44,8 @@ export async function GET(request) {
       )
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[GET /api/regions]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }
@@ -71,11 +71,8 @@ export async function POST(request) {
       return successResponse(region, 'Region created', 201)
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[POST /api/regions]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

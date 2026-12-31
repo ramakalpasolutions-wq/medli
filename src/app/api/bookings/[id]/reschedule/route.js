@@ -1,3 +1,5 @@
+import { apiError } from '@/lib/utils/apiError'
+import { getSetting } from '@/lib/utils/platformSettings'
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { cache } from '@/lib/cache'
@@ -6,7 +8,6 @@ import { queueMeetLinkForBooking } from '@/lib/services/booking-notification.ser
 import { smsQueue, emailQueue } from '@/lib/queues/setup'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
 
-const MAX_RESCHEDULES = 2
 
 export function OPTIONS() { return handleOptions() }
 
@@ -18,6 +19,7 @@ function getIstDateString(dateInput) {
 export async function POST(request, { params }) {
   try {
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     const { id } = await params
     const body = await request.json()
 
@@ -33,11 +35,15 @@ export async function POST(request, { params }) {
     if (new Date(booking.startTime) <= new Date())
       return errorResponse('Cannot reschedule past bookings', 'INVALID_TIME', 400)
 
-    if (booking.rescheduleCount >= MAX_RESCHEDULES)
-      return errorResponse(`Maximum ${MAX_RESCHEDULES} reschedules allowed`, 'RESCHEDULE_LIMIT', 400)
+    const { maxReschedules } = await getSetting('slot_rules')
+    if (booking.rescheduleCount >= maxReschedules)
+      return errorResponse(`Maximum ${maxReschedules} reschedules allowed`, 'RESCHEDULE_LIMIT', 400)
 
     const newStart = new Date(body.startTime)
-    const newEnd = new Date(body.endTime)
+    const length = booking.endTime ? new Date(booking.endTime) - new Date(booking.startTime) : 10 * 60000
+    const newEnd = body.endTime ? new Date(body.endTime) : new Date(newStart.getTime() + length)
+    if (Number.isNaN(newStart.getTime()) || Number.isNaN(newEnd.getTime()) || newEnd <= newStart)
+      return errorResponse('Choose a valid new time', 'INVALID_TIME', 400)
 
     if (newStart <= new Date()) return errorResponse('New time must be in future', 'INVALID_TIME', 400)
 
@@ -103,8 +109,6 @@ export async function POST(request, { params }) {
     return successResponse(updated, 'Booking rescheduled')
   } catch (err) {
     console.error('[Reschedule]', err.message)
-    if (err.message.includes('token') || err.message.includes('auth'))
-      return errorResponse(err.message, 'AUTH_ERROR', 401)
-    return errorResponse(err.message, 'RESCHEDULE_ERROR', 400)
+    return apiError(err, 'Could not reschedule this booking')
   }
 }

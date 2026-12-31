@@ -1,43 +1,26 @@
-import { NextResponse } from 'next/server';
-import prisma from '@/lib/prisma';
+import { prisma } from '@/lib/prisma'
+import { apiError } from '@/lib/utils/apiError'
+import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
+import { guardLabManager } from '@/lib/middleware/guards'
+import { syncTemplatesToLab } from '@/lib/utils/testInput'
 
-// POST /api/labs/[id]/tests/sync
-// Pulls any new TestTemplates that the lab doesn't have yet
-export async function POST(req, { params }) {
-  const { id: labId } = params;
+export function OPTIONS() { return handleOptions() }
 
-  // Find templates the lab doesn't have yet
-  const existingCodes = await prisma.labTest.findMany({
-    where: { labId },
-    select: { code: true },
-  });
-  const existingCodeSet = new Set(existingCodes.map(t => t.code));
+// POST /api/labs/[id]/tests/sync — add default tests the lab doesn't have yet
+export async function POST(request, { params }) {
+  try {
+    const { id: labId } = await params
+    const guard = await guardLabManager(request, labId)
+    if (guard.response) return guard.response
 
-  const allTemplates = await prisma.testTemplate.findMany({
-    where: { isActive: true },
-  });
+    const lab = await prisma.lab.findUnique({ where: { id: labId }, select: { id: true } })
+    if (!lab) return errorResponse('Lab not found', 'NOT_FOUND', 404)
 
-  const newTemplates = allTemplates.filter(t => !existingCodeSet.has(t.code));
-
-  let created = 0;
-  for (const tpl of newTemplates) {
-    await prisma.labTest.create({
-      data: {
-        labId,
-        templateId: tpl.id,
-        name: tpl.name,
-        code: tpl.code,
-        category: tpl.category,
-        mrp: tpl.mrp,
-        isActive: false, // Lab decides
-        isCustom: false,
-      },
-    });
-    created++;
+    const templates = await prisma.testTemplate.findMany({ where: { isActive: true } })
+    const synced = await syncTemplatesToLab(labId, templates)
+    return successResponse({ synced }, `Synced ${synced} new default tests`)
+  } catch (error) {
+    console.error('[Lab Test Sync]', error?.message)
+    return apiError(error, 'Failed to sync tests')
   }
-
-  return NextResponse.json({
-    success: true,
-    message: `Synced ${created} new default tests`,
-  });
 }

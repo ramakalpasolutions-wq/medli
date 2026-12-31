@@ -348,7 +348,7 @@ function EditHospitalPanel({ hospital, onClose, onSaved }) {
         address:            form.address,
         departments:        form.departments,
         services:           form.services,
-        platformFeePercent: Number(form.platformFeePercent) || 10,
+        platformFeePercent: form.platformFeePercent === '' ? 10 : Number(form.platformFeePercent),
         operatingHours:     form.operatingHours,
         ...(form.location.lat && form.location.lng
           ? { location: { lat: Number(form.location.lat), lng: Number(form.location.lng) } }
@@ -781,7 +781,7 @@ function AddHospitalPanel({ onClose, onSaved }) {
         address:      form.address,
         departments:  form.departments.length > 0 ? form.departments : ['General Medicine'],
         services:     form.services.length > 0 ? form.services : ['Outpatient', 'Inpatient'],
-        platformFeePercent: Number(form.platformFeePercent) || 10,
+        platformFeePercent: form.platformFeePercent === '' ? 10 : Number(form.platformFeePercent),
         ...(form.location.lat && form.location.lng && {
           location: {
             type: 'Point',

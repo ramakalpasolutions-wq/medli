@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }         from '@/lib/prisma'
 import { verifyAuth }     from '@/lib/middleware/auth.middleware'
 import { checkRole }      from '@/lib/middleware/rbac.middleware'
@@ -42,7 +43,7 @@ export async function PATCH(request, { params }) {
     } catch (error) {
       if (error.message?.includes('Access denied')) return errorResponse(error.message, 403)
       console.error('[PATCH /api/users/[id]/block]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

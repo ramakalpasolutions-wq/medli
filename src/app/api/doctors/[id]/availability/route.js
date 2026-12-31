@@ -1,4 +1,6 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
+import { getSetting } from '@/lib/utils/platformSettings'
 import { cache } from '@/lib/cache'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole } from '@/lib/middleware/rbac.middleware'
@@ -12,18 +14,25 @@ export function OPTIONS() {
   return handleOptions()
 }
 
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+const minutes = (time) => {
+  const [h, m] = time.split(':').map(Number)
+  return h * 60 + m
+}
+
 function isValidTime(value) {
   return typeof value === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(value)
 }
 
-function normalizeAvailability(list = []) {
+function normalizeAvailability(list, defaultMinutes) {
   return list
     .filter(Boolean)
     .map((item) => ({
       dayOfWeek:    Number(item.dayOfWeek),
       startTime:    item.startTime,
       endTime:      item.endTime,
-      slotDuration: Number(item.slotDuration || 10),
+      slotDuration: Number(item.slotDuration ?? defaultMinutes),
     }))
 }
 
@@ -66,11 +75,25 @@ function validateAvailability(list) {
       return 'startTime must be earlier than endTime'
     }
 
-    if (
-      !Number.isFinite(Number(item.slotDuration)) ||
-      Number(item.slotDuration) <= 0
-    ) {
-      return 'slotDuration must be a positive number'
+    if (item.slotDuration != null) {
+      const slot = Number(item.slotDuration)
+      if (!Number.isInteger(slot) || slot < 5 || slot > 240) {
+        return 'Slot length must be 5 to 240 minutes'
+      }
+      if (slot > minutes(item.endTime) - minutes(item.startTime)) {
+        return 'Slot length is longer than the working hours'
+      }
+    }
+  }
+
+  // Overlapping hours would offer the same time twice.
+  const sorted = [...list].sort(
+    (a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime)
+  )
+  for (let i = 1; i < sorted.length; i++) {
+    const [prev, next] = [sorted[i - 1], sorted[i]]
+    if (Number(prev.dayOfWeek) === Number(next.dayOfWeek) && next.startTime < prev.endTime) {
+      return `${DAYS[next.dayOfWeek]}: ${prev.startTime}-${prev.endTime} and ${next.startTime}-${next.endTime} overlap`
     }
   }
 
@@ -132,6 +155,7 @@ export async function GET(request, context) {
   try {
     const { id } = await context.params
     const user   = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     checkRole(user, 'super_admin', 'hospital_admin', 'doctor')
 
     const doctor = await prisma.doctor.findUnique({
@@ -165,13 +189,7 @@ export async function GET(request, context) {
     if (err.message === 'Authentication required') {
       return errorResponse(err.message, 'AUTH_ERROR', 401)
     }
-    if (
-      err.message?.includes('Access denied') ||
-      err.message?.toLowerCase().includes('token')
-    ) {
-      return errorResponse(err.message, 'AUTH_ERROR', 403)
-    }
-    return errorResponse('Failed to fetch availability', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to fetch availability')
   }
 }
 
@@ -179,6 +197,7 @@ export async function PUT(request, context) {
   try {
     const { id } = await context.params
     const user   = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     checkRole(user, 'super_admin', 'hospital_admin', 'doctor')
 
     const doctor = await prisma.doctor.findUnique({
@@ -209,10 +228,11 @@ export async function PUT(request, context) {
       return errorResponse(consultError, 'VALIDATION_ERROR', 400)
     }
 
+    const { defaultSlotDuration } = await getSetting('slot_rules')
     const updated = await prisma.doctor.update({
       where: { id },
       data: {
-        availability:      normalizeAvailability(body.availability || []),
+        availability:      normalizeAvailability(body.availability || [], defaultSlotDuration),
         exceptions:        normalizeExceptions(body.exceptions     || []),  // ✅ now saves hours
         consultationTypes: body.consultationTypes || [],
       },
@@ -240,12 +260,6 @@ export async function PUT(request, context) {
 
   } catch (err) {
     console.error('[Doctor Availability][PUT]', err)
-    if (
-      err.message?.includes('Access denied') ||
-      err.message?.toLowerCase().includes('token')
-    ) {
-      return errorResponse(err.message, 'AUTH_ERROR', 403)
-    }
-    return errorResponse('Failed to update availability', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to update availability')
   }
 }

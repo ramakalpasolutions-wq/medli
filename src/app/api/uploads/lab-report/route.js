@@ -1,4 +1,6 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
+import { labWorkError } from '@/lib/utils/bookingRules'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole } from '@/lib/middleware/rbac.middleware'
 import { uploadToR2, R2Keys } from '@/lib/utils/cloudflare'
@@ -10,6 +12,7 @@ export function OPTIONS() { return handleOptions() }
 export async function POST(request) {
   try {
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     checkRole(user, 'lab_admin', 'super_admin')
 
     const formData = await request.formData()
@@ -30,6 +33,9 @@ export async function POST(request) {
       if (!lab || booking.labId !== lab.id)
         return errorResponse('Access denied', 'FORBIDDEN', 403)
     }
+
+    const blocked = labWorkError(booking)
+    if (blocked) return errorResponse(blocked, 'INVALID_STATUS', 409)
 
     const buffer = Buffer.from(await file.arrayBuffer())
     const key = R2Keys.labReport(bookingId, `report-${Date.now()}.pdf`)
@@ -64,8 +70,6 @@ export async function POST(request) {
     return successResponse(updated, 'Report uploaded')
   } catch (err) {
     console.error('[Lab Report Upload]', err.message)
-    if (err.message.includes('token') || err.message.includes('auth'))
-      return errorResponse(err.message, 'AUTH_ERROR', 401)
-    return errorResponse('Failed to upload report', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to upload report')
   }
 }

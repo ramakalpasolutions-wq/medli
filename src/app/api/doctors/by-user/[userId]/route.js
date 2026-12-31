@@ -1,5 +1,7 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
+import { canManageDoctor } from '@/lib/utils/entityAccess'
 import { checkRole } from '@/lib/middleware/rbac.middleware'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
 
@@ -10,12 +12,11 @@ export function OPTIONS() {
 export async function GET(request, context) {
   try {
     const authUser = await verifyAuth(request)
+    if (!authUser) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     checkRole(authUser, 'doctor', 'hospital_admin', 'super_admin')
 
     const { userId } = await context.params
 
-    console.log('[Doctor By User] authUser.id =', authUser.id)
-    console.log('[Doctor By User] param userId =', userId)
 
     if (authUser.role === 'doctor' && authUser.id !== userId) {
       return errorResponse('Access denied', 'FORBIDDEN', 403)
@@ -34,21 +35,17 @@ export async function GET(request, context) {
       },
     })
 
-    console.log('[Doctor By User] doctor =', doctor)
 
     if (!doctor) {
       return errorResponse('Doctor not found', 'NOT_FOUND', 404)
+    }
+    if (!(await canManageDoctor(authUser, doctor.id))) {
+      return errorResponse('Access denied', 'FORBIDDEN', 403)
     }
 
     return successResponse(doctor, 'Doctor fetched')
   } catch (err) {
     console.error('[Doctor By User][GET]', err)
-    if (
-      err.message?.includes('Access denied') ||
-      err.message?.toLowerCase().includes('token')
-    ) {
-      return errorResponse(err.message, 'AUTH_ERROR', 403)
-    }
-    return errorResponse('Failed to fetch doctor', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to fetch doctor')
   }
 }

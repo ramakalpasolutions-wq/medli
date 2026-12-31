@@ -1,6 +1,9 @@
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
+import { canSeePlacePrivate, publicPlace } from '@/lib/utils/publicFields'
+import { placeInputError } from '@/lib/utils/placeInput'
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }        from '@/lib/prisma'
 import { cache }         from '@/lib/cache'
 import { verifyAuth }    from '@/lib/middleware/auth.middleware'
@@ -22,24 +25,19 @@ export async function GET(request, { params }) {
 
     const cacheKey = `hospital:${id}`
     const cached   = await cache.get(cacheKey)
-    if (cached) {
-      const parsed = typeof cached === 'string' ? JSON.parse(cached) : cached
-      return successResponse(parsed, 'From cache')
-    }
-
-    const hospital = await prisma.hospital.findUnique({ where: { id } })
+    let hospital = typeof cached === 'string' ? JSON.parse(cached) : cached
 
     if (!hospital) {
-      return errorResponse('Hospital not found', 404)
+      hospital = await prisma.hospital.findUnique({ where: { id } })
+      if (!hospital) return errorResponse('Hospital not found', 'NOT_FOUND', 404)
+      await cache.set(cacheKey, JSON.stringify(hospital), 300)
     }
 
-    await cache.set(cacheKey, JSON.stringify(hospital), 300)
-
-    return successResponse(hospital)
-
+    const canSee = await canSeePlacePrivate(await verifyAuth(request), 'hospital', hospital)
+    return successResponse(canSee ? hospital : publicPlace(hospital))
   } catch (error) {
     console.error('[GET /api/hospitals/[id]]', error)
-    return errorResponse('Failed to fetch hospital', 500)
+    return apiError(error, 'Failed to fetch hospital')
   }
 }
 
@@ -65,6 +63,8 @@ export async function PUT(request, { params }) {
       }
 
       const body = await request.json()
+      const invalid = placeInputError(body)
+      if (invalid) return errorResponse(invalid, 'VALIDATION_ERROR', 400)
       const updateData = {}
 
       if (body.name !== undefined) {
@@ -77,32 +77,32 @@ export async function PUT(request, { params }) {
 
       if (body.address !== undefined) {
         updateData.address = {
-          line1:   body.address.line1   || null,
-          city:    body.address.city    || null,
-          state:   body.address.state   || null,
-          pinCode: body.address.pinCode || null,
+          line1:   body.address?.line1   || null,
+          city:    body.address?.city    || null,
+          state:   body.address?.state   || null,
+          pinCode: body.address?.pinCode || null,
         }
       }
 
       if (body.location !== undefined) {
-        if (body.location.lat !== undefined && body.location.lng !== undefined) {
+        if (body.location?.lat !== undefined && body.location?.lng !== undefined) {
           updateData.location = {
             type:        'Point',
             coordinates: [
-              parseFloat(body.location.lng),
-              parseFloat(body.location.lat),
+              parseFloat(body.location?.lng),
+              parseFloat(body.location?.lat),
             ],
           }
         } else if (
-          body.location.type === 'Point' &&
-          Array.isArray(body.location.coordinates) &&
-          body.location.coordinates.length === 2
+          body.location?.type === 'Point' &&
+          Array.isArray(body.location?.coordinates) &&
+          body.location?.coordinates.length === 2
         ) {
           updateData.location = {
             type:        'Point',
             coordinates: [
-              parseFloat(body.location.coordinates[0]),
-              parseFloat(body.location.coordinates[1]),
+              parseFloat(body.location?.coordinates[0]),
+              parseFloat(body.location?.coordinates[1]),
             ],
           }
         }
@@ -117,16 +117,16 @@ export async function PUT(request, { params }) {
       }
 
       if (body.images        !== undefined) updateData.images        = body.images
-      if (body.contactPhone  !== undefined) updateData.contactPhone  = body.contactPhone
-      if (body.contactEmail  !== undefined) updateData.contactEmail  = body.contactEmail
+      if (body.contactPhone  !== undefined) updateData.contactPhone  = sanitizeInput(body.contactPhone) || null
+      if (body.contactEmail  !== undefined) updateData.contactEmail  = sanitizeInput(body.contactEmail).toLowerCase() || null
       if (body.operatingHours !== undefined) updateData.operatingHours = body.operatingHours
 
-      if (body.platformFeePercent !== undefined && user.role === 'super_admin') {
-        updateData.platformFeePercent = parseFloat(body.platformFeePercent)
+      if (![undefined, null, ''].includes(body.platformFeePercent) && user.role === 'super_admin') {
+        updateData.platformFeePercent = Number(body.platformFeePercent)
       }
 
       if (body.regionId !== undefined && user.role === 'super_admin') {
-        updateData.regionId = body.regionId
+        updateData.regionId = body.regionId || null
       }
 
       // Address given but no coordinates → look them up, so this place
@@ -150,11 +150,8 @@ export async function PUT(request, { params }) {
       return successResponse(updated, 'Hospital updated')
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[PUT /api/hospitals/[id]]', error)
-      return errorResponse('Failed to update hospital', 500)
+      return apiError(error, 'Failed to update hospital')
     }
   })
 }
@@ -182,11 +179,8 @@ export async function DELETE(request, { params }) {
       return successResponse({ id }, 'Hospital deactivated')
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[DELETE /api/hospitals/[id]]', error)
-      return errorResponse('Failed to delete hospital', 500)
+      return apiError(error, 'Failed to delete hospital')
     }
   })
 }

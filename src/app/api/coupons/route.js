@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }     from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole }  from '@/lib/middleware/rbac.middleware'
@@ -5,7 +6,8 @@ import {
   getPaginationParams,
   buildPaginationMeta,
 } from '@/lib/utils/helpers'
-import { sanitizeInput } from '@/lib/utils/validators'
+import { readCouponInput } from '@/lib/utils/couponInput'
+import { getRegionScope } from '@/lib/utils/regionScope'
 import {
   successResponse,
   errorResponse,
@@ -39,21 +41,27 @@ export async function GET(request) {
           where:  { adminUserId: user.userId },
           select: { id: true },
         })
-        if (hospital) {
-          where.couponType  = 'hospital'
-          where.hospitalIds = { has: hospital.id }
-        }
+        if (!hospital) return errorResponse('No hospital is linked to this account', 403)
+        where.couponType  = 'hospital'
+        where.hospitalIds = { has: hospital.id }
       } else if (user.role === 'lab_admin') {
         const lab = await prisma.lab.findFirst({
           where:  { adminUserId: user.userId },
           select: { id: true },
         })
-        if (lab) {
-          where.couponType = 'lab'
-          where.labIds     = { has: lab.id }
-        }
+        if (!lab) return errorResponse('No lab is linked to this account', 403)
+        where.couponType = 'lab'
+        where.labIds     = { has: lab.id }
       } else {
         checkRole(user, 'super_admin', 'regional_manager', 'hospital_admin', 'lab_admin')
+        const scope = await getRegionScope(user)
+        if (scope) {
+          where.OR = [
+            { couponType: 'platform' },
+            { hospitalIds: { hasSome: scope.hospitalIds } },
+            { labIds: { hasSome: scope.labIds } },
+          ]
+        }
       }
 
       const [coupons, total] = await Promise.all([
@@ -73,11 +81,8 @@ export async function GET(request) {
       )
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[GET /api/coupons]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }
@@ -89,13 +94,17 @@ export async function POST(request) {
 
       const body = await request.json()
 
-      if (!body.code) return errorResponse('Code is required', 400)
-      if (!body.couponType) return errorResponse('Coupon type is required', 400)
-      if (!body.discountType) return errorResponse('Discount type is required', 400)
-      if (!body.discountValue) return errorResponse('Discount value is required', 400)
+      const code = String(body.code || '').trim().toUpperCase()
+      if (!/^[A-Z0-9_-]{3,20}$/.test(code)) {
+        return errorResponse('Code must be 3 to 20 letters or numbers', 'VALIDATION_ERROR', 400)
+      }
+      if (user.role === 'super_admin' && !['platform', 'hospital', 'lab'].includes(body.couponType)) {
+        return errorResponse('Coupon type is required', 'VALIDATION_ERROR', 400)
+      }
+      const fields = readCouponInput(body)
 
       const existing = await prisma.coupon.findUnique({
-        where: { code: body.code.toUpperCase() },
+        where: { code },
       })
       if (existing) return errorResponse('Coupon code already exists', 409)
 
@@ -139,22 +148,12 @@ export async function POST(request) {
 
       const coupon = await prisma.coupon.create({
         data: {
-          code: body.code.toUpperCase(),
-          name: body.name || undefined,
-          description: body.description || undefined,
+          ...fields,
+          code,
           couponType,
-          discountType: body.discountType,
-          discountValue: Number(body.discountValue),
-          maxDiscountAmount: body.maxDiscountAmount ? Number(body.maxDiscountAmount) : undefined,
-          minOrderAmount: Number(body.minOrderAmount) || 0,
-          totalUsageLimit: body.totalUsageLimit ? Number(body.totalUsageLimit) : undefined,
-          perUserLimit: Number(body.perUserLimit) || 1,
-          validFrom: body.validFrom ? new Date(body.validFrom) : undefined,
-          validUntil: body.validUntil ? new Date(body.validUntil) : undefined,
           hospitalIds,
           labIds,
           testIds: [],
-          applicableBookingTypes: body.applicableBookingTypes || [],
           isActive: true,
           createdBy: {
             role: user.role,
@@ -167,11 +166,8 @@ export async function POST(request) {
 
       return successResponse(coupon, 'Coupon created', 201)
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[POST /api/coupons]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

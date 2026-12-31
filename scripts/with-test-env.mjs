@@ -10,6 +10,7 @@
 // child sees these values even though it also reads .env.
 
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import dotenv from 'dotenv'
@@ -40,6 +41,13 @@ env.DATABASE_URL = `${dbUrlMatch[1]}/${dbName}${dbUrlMatch[3] || ''}`
 const testDbInUrl = /^mongodb(?:\+srv)?:\/\/[^/]+\/([^?]*)/.exec(env.DATABASE_URL)?.[1] || ''
 
 if (test.APP_PORT) env.PORT = test.APP_PORT
+
+// Own token secrets, so a login from the test server never works on the
+// live site (and the other way round).
+for (const key of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET']) {
+  if (test[key]) continue
+  env[key] = createHash('sha256').update(`medli-test:${key}:${base[key] || ''}`).digest('hex')
+}
 
 // ── Safety checks ────────────────────────────────────────────────
 const problems = []

@@ -1,5 +1,6 @@
 // C:\Users\ASUS\medli2\src\app\api\auth\login\route.js
 
+import { apiError } from '@/lib/utils/apiError'
 import { NextResponse }                              from 'next/server'
 import { prisma }                                    from '@/lib/prisma'
 import { comparePassword }                           from '@/lib/utils/encryption'
@@ -77,10 +78,7 @@ export async function POST(request) {
           }
         } catch (e) {
           console.error('[login] OTP error:', e?.message)
-          return NextResponse.json(
-            { success: false, error: 'OTP verification failed' },
-            { status: 500 }
-          )
+          return apiError(e, 'OTP verification failed')
         }
       } else {
         if (!user.passwordHash) {
@@ -249,10 +247,7 @@ export async function POST(request) {
 
     } catch (error) {
       console.error('[POST /api/auth/login]', error)
-      return NextResponse.json(
-        { success: false, error: 'Internal server error' },
-        { status: 500 }
-      )
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

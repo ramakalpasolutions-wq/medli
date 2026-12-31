@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import { guardSuperAdmin, guardLabManager } from '@/lib/middleware/guards'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
@@ -36,7 +37,7 @@ export async function GET(request, { params }) {
 
   } catch (err) {
     console.error('[Lab Packages GET]', err.message)
-    return errorResponse('Failed to load packages', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to load packages')
   }
 }
 
@@ -85,6 +86,6 @@ export async function POST(request, { params }) {
 
   } catch (err) {
     console.error('[Lab Package POST]', err.message)
-    return errorResponse('Failed to create package', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to create package')
   }
 }

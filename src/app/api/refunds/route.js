@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
@@ -80,10 +81,20 @@ export async function GET(req) {
       prisma.refund.count({ where }),
     ])
 
+    // cancelledBy holds a user id; show who that is.
+    const byIds = [...new Set(refunds.map((r) => r.cancelledBy))].filter((v) => /^[a-f\d]{24}$/i.test(v || ''))
+    const people = byIds.length
+      ? await prisma.user.findMany({ where: { id: { in: byIds } }, select: { id: true, name: true } })
+      : []
+    const nameOf = Object.fromEntries(people.map((p) => [p.id, p.name]))
+
     return NextResponse.json({
       success: true,
       data: {
-        refunds,
+        refunds: refunds.map((r) => ({
+          ...r,
+          cancelledByName: r.cancelledBy === r.userId ? 'Patient' : nameOf[r.cancelledBy] || null,
+        })),
         pagination: {
           page,
           limit,
@@ -94,9 +105,6 @@ export async function GET(req) {
     })
   } catch (error) {
     console.error('[GET /api/refunds] error:', error)
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to fetch refunds' },
-      { status: 500 }
-    )
+    return apiError(error, 'Failed to fetch refunds')
   }
 }

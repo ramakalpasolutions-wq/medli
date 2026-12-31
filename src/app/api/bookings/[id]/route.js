@@ -1,5 +1,8 @@
 // src/app/api/bookings/[id]/route.js
 
+import { publicPlace, publicDoctor } from '@/lib/utils/publicFields'
+import { getRegionScope, isInScope } from '@/lib/utils/regionScope'
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import {
@@ -314,12 +317,13 @@ export async function GET(request, { params }) {
     else if (
       role === 'regional_manager'
     ) {
-      /*
-       * Keep allowed for now.
-       *
-       * Later this should be restricted according
-       * to the regional manager's assigned region.
-       */
+      if (!isInScope(await getRegionScope(user), booking)) {
+        return errorResponse(
+          'This booking is outside your region',
+          'FORBIDDEN',
+          403
+        )
+      }
     }
 
     // ---------------------------
@@ -468,8 +472,29 @@ export async function GET(request, { params }) {
     // BUILD RESPONSE
     // =====================================================
 
+    // "Cancelled by" as a person, not a database id.
+    let cancelledByName = null
+    let cancelledByRole = null
+    if (booking.cancelledBy) {
+      if (/^[a-f\d]{24}$/i.test(booking.cancelledBy)) {
+        const by = await prisma.user.findUnique({
+          where:  { id: booking.cancelledBy },
+          select: { name: true, role: true },
+        })
+        cancelledByName = by?.name || null
+        cancelledByRole = by
+          ? booking.cancelledBy === booking.userId ? 'patient' : by.role
+          : null
+      } else {
+        cancelledByRole = 'system'
+      }
+    }
+
     const result = {
       ...booking,
+
+      cancelledByName,
+      cancelledByRole,
 
       // Patient
       user:
@@ -501,7 +526,7 @@ export async function GET(request, { params }) {
 
       // Hospital
       hospital:
-        hospital || null,
+        publicPlace(hospital) || null,
 
       hospitalName:
         hospital?.name ||
@@ -510,7 +535,7 @@ export async function GET(request, { params }) {
 
       // Lab
       lab:
-        lab || null,
+        publicPlace(lab) || null,
 
       labName:
         lab?.name ||
@@ -519,7 +544,7 @@ export async function GET(request, { params }) {
 
       // Doctor
       doctor:
-        doctor || null,
+        publicDoctor(doctor) || null,
 
       doctorName:
         doctor?.name ||
@@ -569,32 +594,50 @@ export async function GET(request, { params }) {
       error
     )
 
-    const message =
-      error?.message ||
-      'Failed to fetch booking'
+    return apiError(error, 'Failed to fetch booking')
+  }
+}
 
-    if (
-      message
-        .toLowerCase()
-        .includes('token') ||
-      message
-        .toLowerCase()
-        .includes('auth') ||
-      message
-        .toLowerCase()
-        .includes('unauthorized')
-    ) {
-      return errorResponse(
-        message,
-        'AUTH_ERROR',
-        401
-      )
+
+/**
+ * PATCH /api/bookings/[id]
+ * Doctor notes on an appointment. Allowed for the booking's own doctor
+ * and super admin. (The doctor web page already calls this.)
+ */
+export async function PATCH(request, { params }) {
+  try {
+    const user = await verifyAuth(request)
+    if (!user) return errorResponse('Unauthorized', 'UNAUTHORIZED', 401)
+
+    const { id } = await params
+    const body = await request.json().catch(() => ({}))
+    if (typeof body?.doctorNotes !== 'string') {
+      return errorResponse('doctorNotes is required', 'VALIDATION_ERROR', 400)
     }
 
-    return errorResponse(
-      message,
-      'SERVER_ERROR',
-      500
-    )
+    const booking = await prisma.booking.findUnique({
+      where:  { id },
+      select: { id: true, doctorId: true },
+    })
+    if (!booking) return errorResponse('Booking not found', 'NOT_FOUND', 404)
+
+    if (user.role !== 'super_admin') {
+      const doctor = user.role === 'doctor'
+        ? await prisma.doctor.findFirst({ where: { userId: user.userId || user.id }, select: { id: true } })
+        : null
+      if (!doctor || doctor.id !== booking.doctorId) {
+        return errorResponse('Access denied', 'FORBIDDEN', 403)
+      }
+    }
+
+    const updated = await prisma.booking.update({
+      where: { id },
+      data:  { doctorNotes: body.doctorNotes.slice(0, 5000) },
+      select: { id: true, doctorNotes: true },
+    })
+    return successResponse(updated, 'Notes saved')
+  } catch (err) {
+    console.error('[PATCH BOOKING]', err.message)
+    return apiError(err, 'Failed to save notes')
   }
 }

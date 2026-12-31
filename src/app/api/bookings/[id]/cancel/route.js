@@ -1,7 +1,9 @@
 // C:\projects\medli2\src\app\api\bookings\[id]\cancel\route.js
 
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }                from '@/lib/prisma'
 import { verifyAuth }            from '@/lib/middleware/auth.middleware'
+import { canManageHospital, canManageLab } from '@/lib/utils/entityAccess'
 import { cache }                 from '@/lib/cache'
 import { cancelConsultationEvent } from '@/lib/services/meet.service'
 import { calculateRefundAmount, processRefund } from '@/lib/services/refund.service'
@@ -11,7 +13,8 @@ import {
   errorResponse,
   handleOptions,
 } from '@/lib/utils/apiResponse'
-import { createCreditNote } from '@/lib/services/invoice.service'
+import { OPEN_SETTLEMENT_STATUSES } from '@/lib/utils/payout'
+import { notifyStaffBookingCancelled } from '@/lib/services/notification.service'
 
 export function OPTIONS() {
   return handleOptions()
@@ -19,12 +22,6 @@ export function OPTIONS() {
 
 export async function POST(request, { params }) {
   try {
-    // 🔍 DEBUG — confirm server time
-    console.log('═══════════════════════════════════════════════════════')
-    console.log('[CANCEL] Request received at:', new Date().toISOString())
-    console.log('[CANCEL] Server local time:', new Date().toLocaleString('en-IN'))
-    console.log('═══════════════════════════════════════════════════════')
-
     const user = await verifyAuth(request)
     if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     const { id } = await params
@@ -46,6 +43,9 @@ export async function POST(request, { params }) {
         paymentStatus: true,
         totalAmount: true,
         calendarEventId: true,
+        isSettled: true,
+        settlementId: true,
+        labStatus: true,
       },
     })
 
@@ -53,31 +53,70 @@ export async function POST(request, { params }) {
       return errorResponse('Booking not found', 'NOT_FOUND', 404)
     }
 
-    // 🔍 DEBUG — booking info
-    console.log('[CANCEL] Booking found:', booking.bookingId)
-    console.log('[CANCEL] Booking startTime:', booking.startTime)
-    console.log('[CANCEL] Booking status:', booking.status)
-    console.log('[CANCEL] Payment status:', booking.paymentStatus)
-
     const isOwner = booking.userId === authUserId
-    const isAdmin = ['super_admin', 'hospital_admin', 'lab_admin'].includes(user.role)
+    // Admins may only cancel bookings at their own hospital / lab.
+    const isAdmin =
+      user.role === 'super_admin' ||
+      (user.role === 'hospital_admin' && booking.hospitalId && (await canManageHospital(user, booking.hospitalId))) ||
+      (user.role === 'lab_admin' && booking.labId && (await canManageLab(user, booking.labId)))
 
     if (!isOwner && !isAdmin) {
       return errorResponse('Access denied', 'FORBIDDEN', 403)
     }
 
-    if (['cancelled', 'completed', 'refunded'].includes(booking.status)) {
+    if (['cancelled', 'completed', 'refunded', 'no_show'].includes(booking.status)) {
+      const label = booking.status === 'no_show' ? 'marked as no-show' : `already ${booking.status}`
+      return errorResponse(`Booking is ${label} and cannot be cancelled`, 'INVALID_STATUS', 400)
+    }
+
+    // Money already paid out (or on its way) to the hospital / lab can't also
+    // be refunded to the patient.
+    const inPayout =
+      booking.isSettled ||
+      booking.settlementId ||
+      (await prisma.settlement.findFirst({
+        where:  { status: { in: OPEN_SETTLEMENT_STATUSES }, bookingIds: { has: booking.id } },
+        select: { id: true },
+      }))
+    if (inPayout) {
+      return errorResponse('This booking is already part of a payout and cannot be cancelled', 'ALREADY_SETTLED', 409)
+    }
+
+    const hoursSinceStart = (Date.now() - new Date(booking.startTime).getTime()) / 3600000
+    if (isOwner && !isAdmin && hoursSinceStart > 0) {
+      return errorResponse('This booking has already started and cannot be cancelled', 'BOOKING_PAST', 400)
+    }
+    if (hoursSinceStart > 48) {
       return errorResponse(
-        `Booking is already ${booking.status} and cannot be cancelled`,
-        'INVALID_STATUS',
+        'This booking is more than 2 days old. Mark it completed or no-show instead.',
+        'BOOKING_PAST',
         400
       )
     }
 
-    const { refundPercent, refundAmount } = calculateRefundAmount(booking)
+    // Patient cancels → cancellation policy. Hospital, lab or MEDLI cancels →
+    // it isn't the patient's doing, so they get everything back.
+    const byStaff = isAdmin && !isOwner
+    const wasPaid = booking.paymentStatus === 'paid' || booking.paymentStatus === 'partial_refund'
+    const { refundPercent, refundAmount } = !wasPaid
+      ? { refundPercent: 0, refundAmount: 0 }
+      : byStaff
+      ? { refundPercent: 100, refundAmount: Number(booking.totalAmount || 0) }
+      : await calculateRefundAmount(booking)
 
-    // 🔍 DEBUG — refund calc
-    console.log('[CANCEL] Refund calc:', { refundPercent, refundAmount })
+    // Claim the cancellation first, so two taps can't both cancel and refund.
+    const claimed = await prisma.booking.updateMany({
+      where: { id: booking.id, status: booking.status },
+      data: {
+        status:             'cancelled',
+        cancellationReason: body.reason || null,
+        cancelledBy:        authUserId,
+        refundAmount,
+      },
+    })
+    if (claimed.count !== 1) {
+      return errorResponse('This booking was just changed. Refresh and try again.', 'CONFLICT', 409)
+    }
 
     if (booking.type === 'online' && booking.calendarEventId) {
       try {
@@ -92,19 +131,7 @@ export async function POST(request, { params }) {
       await cache.del(`slots:${booking.doctorId}:${date}`)
     }
 
-    const updated = await prisma.booking.update({
-      where: { id: booking.id },
-      data: {
-        status:             'cancelled',
-        cancellationReason: body.reason || null,
-        cancelledBy:        authUserId,
-        refundAmount:       refundAmount || 0,
-      },
-    })
-
-    const refundEligible =
-      refundAmount > 0 &&
-      (booking.paymentStatus === 'paid' || booking.paymentStatus === 'partial_refund')
+    const refundEligible = refundAmount > 0
 
     let refundResult = null
     let refundError = null
@@ -117,46 +144,34 @@ export async function POST(request, { params }) {
         refundResult = await processRefund({
           bookingId:   booking.id,
           initiatedBy: authUserId,
-          reason:      body.reason || 'Booking cancelled by user',
+          reason:      body.reason || (byStaff ? 'Cancelled by the hospital / lab' : 'Booking cancelled by user'),
+          fixed:       { refundPercent, refundAmount },
         })
       } catch (refundErr) {
         console.error('[Cancel] Refund failed; booking stays cancelled:', refundErr.message)
         refundError = refundErr.message
       }
 
-      // 🔍 DEBUG — what refund came back
-      console.log('═══════════════════════════════════════════════════════')
-      console.log('[CANCEL] Refund result from processRefund():')
-      console.log('  - refundNumber:    ', refundResult?.refundNumber)
-      console.log('  - createdAt:       ', refundResult?.createdAt)
-      console.log('  - processedAt:     ', refundResult?.processedAt)
-      console.log('  - status:          ', refundResult?.status)
-      console.log('  - cashfreeRefundId:', refundResult?.cashfreeRefundId)
-console.log('  - cashfreeRefundStatus:', refundResult?.cashfreeRefundStatus)
-      console.log('═══════════════════════════════════════════════════════')
-
-      console.log(
-        `[Cancel] Initiated refund ₹${refundAmount} (${refundPercent}%) for booking ${booking.bookingId}`
-      )
-
-      createCreditNote(booking, refundAmount, refundPercent).catch((err) =>
-        console.error('[Cancel] Credit note creation failed silently:', err.message)
-      )
     }
 
-    await smsQueue.add('booking_cancelled', {
-      userId:        booking.userId,
-      bookingId:     booking.bookingId,
-      refundAmount,
-      refundPercent,
-    })
+    const notice = { userId: booking.userId, bookingId: booking.bookingId, refundAmount, refundPercent }
+    try {
+      await Promise.all([
+        smsQueue.add('booking_cancelled', notice),
+        emailQueue.add('booking_cancelled', notice),
+      ])
+    } catch (queueErr) {
+      console.error('[Cancel] Patient message queue failed:', queueErr?.message)
+    }
 
-    await emailQueue.add('booking_cancelled', {
-      userId:        booking.userId,
-      bookingId:     booking.bookingId,
-      refundAmount,
-      refundPercent,
-    })
+    // Push to hospital admin / lab admin / doctor. Never fail the cancel.
+    try {
+      await notifyStaffBookingCancelled({ bookingId: booking.id })
+    } catch (pushErr) {
+      console.error('[Cancel] Staff push queue failed:', pushErr?.message)
+    }
+
+    const updated = await prisma.booking.findUnique({ where: { id: booking.id } })
 
     return successResponse(
       {
@@ -178,6 +193,6 @@ console.log('  - cashfreeRefundStatus:', refundResult?.cashfreeRefundStatus)
   } catch (err) {
     console.error('[Cancel Booking]', err.message)
 
-    return errorResponse('Failed to cancel booking', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to cancel booking')
   }
 }

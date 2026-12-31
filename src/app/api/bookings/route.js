@@ -1,3 +1,6 @@
+import { escapeSearch, phoneSearchDigits, getPaginationParams } from '@/lib/utils/helpers'
+import { getRegionScope, bookingsInScope } from '@/lib/utils/regionScope'
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 
@@ -42,27 +45,10 @@ export async function GET(request) {
     const { searchParams } =
       new URL(request.url)
 
-    const page =
-      Math.max(
-        1,
-        Number(
-          searchParams.get('page') ||
-          1
-        )
-      )
-
-    const limit =
-      Math.min(
-        100,
-        Math.max(
-          1,
-          Number(
-            searchParams.get(
-              'limit'
-            ) || 20
-          )
-        )
-      )
+    const { page, limit } = getPaginationParams(
+      searchParams.get('page'),
+      searchParams.get('limit')
+    )
 
     const type =
       searchParams.get('type')
@@ -121,8 +107,10 @@ export async function GET(request) {
     // BOOKING STATUS
     // --------------------------------------------------------
 
+    // One status, or several separated by commas ("created,pending_payment").
     if (status) {
-      where.status = status
+      const statuses = status.split(',').map((v) => v.trim()).filter(Boolean)
+      where.status = statuses.length > 1 ? { in: statuses } : statuses[0]
     }
 
     // --------------------------------------------------------
@@ -268,7 +256,7 @@ export async function GET(request) {
       role ===
       'regional_manager'
     ) {
-      // Leave unrestricted here temporarily.
+      Object.assign(where, bookingsInScope(await getRegionScope(user)))
     }
 
     // --------------------------------------------------------
@@ -341,21 +329,34 @@ export async function GET(request) {
     // SEARCH
     // ========================================================
 
-    if (
-      search &&
-      search.trim()
-    ) {
-      const query =
-        search.trim()
+    if (search && search.trim()) {
+      // Booking ID or patient name. AND-ed so it never replaces the
+      // role filters (which may use OR themselves).
+      const query = search.trim().slice(0, 60)
+      const digits = phoneSearchDigits(query)
 
-      where.OR = [
+      // Staff also search by the patient's account name or phone.
+      const people = role === 'user' || scope === 'mine'
+        ? []
+        : await prisma.user.findMany({
+            where: {
+              OR: [
+                { name: { contains: escapeSearch(query), mode: 'insensitive' } },
+                ...(digits ? [{ phone: { contains: digits } }] : []),
+              ],
+            },
+            select: { id: true },
+            take: 500,
+          })
+
+      where.AND = [
+        ...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []),
         {
-          bookingId: {
-            contains:
-              query,
-            mode:
-              'insensitive',
-          },
+          OR: [
+            { bookingId:   { contains: escapeSearch(query), mode: 'insensitive' } },
+            { patientName: { contains: escapeSearch(query), mode: 'insensitive' } },
+            ...(people.length ? [{ userId: { in: people.map((p) => p.id) } }] : []),
+          ],
         },
       ]
     }
@@ -405,10 +406,10 @@ export async function GET(request) {
         prisma.booking.findMany({
           where,
 
-          orderBy: {
-            createdAt:
-              'desc',
-          },
+          // ?sort=startTime | -startTime orders by appointment time.
+          orderBy: ['startTime', '-startTime'].includes(searchParams.get('sort'))
+            ? [{ startTime: searchParams.get('sort') === 'startTime' ? 'asc' : 'desc' }, { id: 'asc' }]
+            : { createdAt: 'desc' },
 
           skip,
 
@@ -433,191 +434,43 @@ export async function GET(request) {
     // ENRICH BOOKINGS
     // ========================================================
 
-    const enrichedBookings =
-      await Promise.all(
-        bookings.map(
-          async (
-            booking
-          ) => {
-            let userData =
-              null
+    // One query per kind of record, not one per booking.
+    const idsOf = (field) => [...new Set(bookings.map((b) => b[field]).filter(Boolean))]
+    const byId = async (model, ids, select) =>
+      ids.length
+        ? Object.fromEntries(
+            (await prisma[model].findMany({ where: { id: { in: ids } }, select })).map((r) => [r.id, r])
+          )
+        : {}
 
-            let hospitalData =
-              null
+    const [users, hospitals, doctors, labs, testsById] = await Promise.all([
+      byId('user', idsOf('userId'), { id: true, name: true, phone: true, email: true }),
+      byId('hospital', idsOf('hospitalId'), { id: true, name: true, slug: true }),
+      byId('doctor', idsOf('doctorId'), { id: true, name: true }),
+      byId('lab', idsOf('labId'), {
+        id: true, name: true, slug: true, contactPhone: true, contactEmail: true,
+      }),
+      byId(
+        'test',
+        [...new Set(bookings.filter((b) => b.type === 'lab').flatMap((b) => b.testIds || []))],
+        {
+          id: true, name: true, code: true, price: true,
+          discountedPrice: true, category: true, sampleType: true,
+        }
+      ),
+    ])
 
-            let doctorData =
-              null
-
-            let labData =
-              null
-
-            let tests =
-              []
-
-            if (
-              booking.userId
-            ) {
-              userData =
-                await prisma.user.findUnique({
-                  where: {
-                    id:
-                      booking.userId,
-                  },
-
-                  select: {
-                    id:
-                      true,
-
-                    name:
-                      true,
-
-                    phone:
-                      true,
-
-                    email:
-                      true,
-                  },
-                })
-            }
-
-            if (
-              booking.hospitalId
-            ) {
-              hospitalData =
-                await prisma.hospital.findUnique({
-                  where: {
-                    id:
-                      booking.hospitalId,
-                  },
-
-                  select: {
-                    id:
-                      true,
-
-                    name:
-                      true,
-
-                    slug:
-                      true,
-                  },
-                })
-            }
-
-            if (
-              booking.doctorId
-            ) {
-              doctorData =
-                await prisma.doctor.findUnique({
-                  where: {
-                    id:
-                      booking.doctorId,
-                  },
-
-                  select: {
-                    id:
-                      true,
-
-                    name:
-                      true,
-                  },
-                })
-            }
-
-            if (
-              booking.labId
-            ) {
-              labData =
-                await prisma.lab.findUnique({
-                  where: {
-                    id:
-                      booking.labId,
-                  },
-
-                  select: {
-                    id:
-                      true,
-
-                    name:
-                      true,
-
-                    slug:
-                      true,
-
-                    contactPhone:
-                      true,
-
-                    contactEmail:
-                      true,
-                  },
-                })
-            }
-
-            if (
-              booking.type ===
-                'lab' &&
-              Array.isArray(
-                booking.testIds
-              ) &&
-              booking.testIds
-                .length > 0
-            ) {
-              tests =
-                await prisma.test.findMany({
-                  where: {
-                    id: {
-                      in:
-                        booking.testIds,
-                    },
-                  },
-
-                  select: {
-                    id:
-                      true,
-
-                    name:
-                      true,
-
-                    code:
-                      true,
-
-                    price:
-                      true,
-
-                    discountedPrice:
-                      true,
-
-                    category:
-                      true,
-
-                    sampleType:
-                      true,
-                  },
-                })
-            }
-
-            return {
-              ...booking,
-
-              user:
-                userData,
-
-              patient:
-                userData,
-
-              hospital:
-                hospitalData,
-
-              doctor:
-                doctorData,
-
-              lab:
-                labData,
-
-              tests,
-            }
-          }
-        )
-      )
+    const enrichedBookings = bookings.map((booking) => ({
+      ...booking,
+      user:     users[booking.userId] || null,
+      patient:  users[booking.userId] || null,
+      hospital: hospitals[booking.hospitalId] || null,
+      doctor:   doctors[booking.doctorId] || null,
+      lab:      labs[booking.labId] || null,
+      tests:    booking.type === 'lab'
+        ? (booking.testIds || []).map((id) => testsById[id]).filter(Boolean)
+        : [],
+    }))
 
     // ========================================================
     // RESPONSE
@@ -679,12 +532,7 @@ export async function GET(request) {
       }
     )
 
-    return errorResponse(
-      error?.message ||
-        'Failed to fetch bookings',
-      'SERVER_ERROR',
-      500
-    )
+    return apiError(error, 'Failed to fetch bookings')
   }
 }
 

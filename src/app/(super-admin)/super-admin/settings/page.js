@@ -29,8 +29,8 @@ const DEFAULTS = {
   },
   cancellation_policy: {
     above24h: 100,
-    '12to24h': 75,
-    '4to12h':  50,
+    '12to24h': 50,
+    '4to12h':  25,
     below4h:   0,
   },
   gst_config: {

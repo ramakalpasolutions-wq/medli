@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { NextResponse } from 'next/server'
 
 // No DB update needed — no refreshToken stored on User model
@@ -28,9 +29,6 @@ export async function POST() {
 
   } catch (error) {
     console.error('[POST /api/auth/logout]', error)
-    return NextResponse.json(
-      { success: false, error: 'Logout failed' },
-      { status: 500 }
-    )
+    return apiError(error, 'Logout failed')
   }
 }

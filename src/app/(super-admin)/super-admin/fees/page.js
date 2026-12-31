@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import AdminHeader from '@/components/admin/AdminHeader'
 import { useToast } from '@/context/ToastContext'
 
@@ -63,7 +63,7 @@ const FEE_STEPS = [
   ['Entity Coupon',   'Discount applied by hospital/lab (optional)'],
   ['Discounted Fee',  'Base Fee − Entity Coupon'],
   ['Platform Fee',    'Platform Fee % × Discounted Fee'],
-  ['GST',             '18% × Platform Fee'],
+  ['GST',             'GST rate (Settings) × Platform Fee'],
   ['Subtotal',        'Discounted Fee + Platform Fee + GST'],
   ['Platform Coupon', 'Further discount by MEDLI (optional)'],
   ['Total Amount',    'Amount charged to patient'],
@@ -75,14 +75,27 @@ export default function FeesPage() {
   const [labFee,      setLabFee]      = useState('8')
   const [saving,      setSaving]      = useState(false)
 
+  // Start from what is saved, not from the built-in numbers.
+  useEffect(() => {
+    fetch('/api/settings?key=platform_fee_defaults', { credentials: 'include' })
+      .then((r) => r.json())
+      .then((j) => {
+        if (j.data?.value?.hospital !== undefined) setHospitalFee(String(j.data.value.hospital))
+        if (j.data?.value?.lab !== undefined) setLabFee(String(j.data.value.lab))
+      })
+      .catch(() => {})
+  }, [])
+
   const save = async () => {
     setSaving(true)
     try {
-      await fetch('/api/settings', {
+      const res = await fetch('/api/settings', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-        body: JSON.stringify({ key: 'platform_fee_defaults', value: { hospital: parseFloat(hospitalFee), lab: parseFloat(labFee) }, category: 'finance' }),
+        body: JSON.stringify({ key: 'platform_fee_defaults', value: { hospital: hospitalFee, lab: labFee }, category: 'finance' }),
       })
-      toast.success('Fee defaults saved')
+      const json = await res.json()
+      if (json.success) toast.success('Fee defaults saved')
+      else toast.error(json.error || 'Failed to save')
     } catch { toast.error('Failed to save') }
     setSaving(false)
   }

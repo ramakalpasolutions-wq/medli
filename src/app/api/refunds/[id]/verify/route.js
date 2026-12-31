@@ -20,6 +20,7 @@ export async function GET(request, { params }) {
 
     const user =
       await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
 
     if (user.role !== 'super_admin') {
       return errorResponse(

@@ -1,9 +1,13 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }     from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
+import { canManageLab } from '@/lib/utils/entityAccess'
+import { createLabTest } from '@/lib/utils/testInput'
 import { checkRole }  from '@/lib/middleware/rbac.middleware'
 import {
   getPaginationParams,
   buildPaginationMeta,
+  escapeSearch,
 } from '@/lib/utils/helpers'
 import { sanitizeInput } from '@/lib/utils/validators'
 import {
@@ -26,13 +30,21 @@ export async function GET(request) {
       searchParams.get('limit'),
     )
 
+    // The lab itself can also list the tests it removed, to offer them again.
     const where = { isActive: true }
+    if (searchParams.get('includeInactive') === 'true' && labId) {
+      const user = await verifyAuth(request)
+      if (await canManageLab(user, labId)) {
+        if (searchParams.get('isActive') === 'false') where.isActive = false
+        else delete where.isActive
+      }
+    }
     if (labId)  where.labId = labId
     if (search) {
       where.OR = [
-        { name:     { contains: search, mode: 'insensitive' } },
-        { category: { contains: search, mode: 'insensitive' } },
-        { code:     { contains: search, mode: 'insensitive' } },
+        { name:     { contains: escapeSearch(search), mode: 'insensitive' } },
+        { category: { contains: escapeSearch(search), mode: 'insensitive' } },
+        { code:     { contains: escapeSearch(search), mode: 'insensitive' } },
       ]
     }
 
@@ -54,7 +66,7 @@ export async function GET(request) {
 
   } catch (error) {
     console.error('[GET /api/tests]', error)
-    return errorResponse('Internal server error', 500)
+    return apiError(error, 'Something went wrong. Please try again.')
   }
 }
 
@@ -64,34 +76,18 @@ export async function POST(request) {
       checkRole(user, 'super_admin', 'lab_admin')
 
       const body = await request.json()
-      if (!body.name)  return errorResponse('Name is required', 400)
       if (!body.labId) return errorResponse('Lab ID is required', 400)
-      if (!body.price) return errorResponse('Price is required', 400)
+      if (!(await canManageLab(user, body.labId))) {
+        return errorResponse('You can add tests to your own lab only', 'FORBIDDEN', 403)
+      }
 
-      const test = await prisma.test.create({
-        data: {
-          labId:                   body.labId,
-          name:                    sanitizeInput(body.name),
-          code:                    body.code        || undefined,
-          category:                body.category    || undefined,
-          parameters:              body.parameters  || [],
-          price:                   Number(body.price),
-          discountedPrice:         body.discountedPrice ? Number(body.discountedPrice) : undefined,
-          turnaroundTime:          body.turnaroundTime  || undefined,
-          sampleType:              body.sampleType      || undefined,
-          preparationInstructions: body.preparationInstructions || undefined,
-          isActive:                true,
-        },
-      })
+      const test = await createLabTest(body.labId, body)
 
       return successResponse(test, 'Test created', 201)
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[POST /api/tests]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

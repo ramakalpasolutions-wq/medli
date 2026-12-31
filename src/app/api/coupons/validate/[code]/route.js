@@ -8,6 +8,7 @@ export function OPTIONS() { return handleOptions() }
 export async function GET(request, { params }) {
   try {
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     const { code } = await params
     const { searchParams } = new URL(request.url)
 

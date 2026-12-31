@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }     from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { encrypt, maskSensitive } from '@/lib/utils/encryption'
@@ -34,7 +35,7 @@ export async function GET(request, { params }) {
       })
     } catch (error) {
       console.error('[GET /api/users/[id]/bank-account]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }
@@ -69,7 +70,7 @@ export async function PUT(request, { params }) {
       return successResponse(updated, 'Bank account updated')
     } catch (error) {
       console.error('[PUT /api/users/[id]/bank-account]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole } from '@/lib/middleware/rbac.middleware'
 import {
@@ -33,16 +34,18 @@ export async function GET(request) {
     const stats = await Promise.all(
       queueMap.map(async ({ name, instance }) => {
         try {
-          const [waiting, active, completed, failed, delayed] = await Promise.all([
+          const [waiting, active, completed, failed, delayed, workers] = await Promise.all([
             instance.getWaitingCount(),
             instance.getActiveCount(),
             instance.getCompletedCount(),
             instance.getFailedCount(),
             instance.getDelayedCount(),
+            // How many worker programs are listening. null = can't tell.
+            instance.getWorkersCount().catch(() => null),
           ])
-          return { name, waiting, active, completed, failed, delayed }
+          return { name, waiting, active, completed, failed, delayed, workers }
         } catch {
-          return { name, waiting: 0, active: 0, completed: 0, failed: 0, delayed: 0 }
+          return { name, waiting: 0, active: 0, completed: 0, failed: 0, delayed: 0, error: true }
         }
       })
     )
@@ -50,8 +53,6 @@ export async function GET(request) {
     return successResponse(stats)
   } catch (err) {
     console.error('[Queues]', err.message)
-    if (err.message.includes('Access denied') || err.message.includes('token'))
-      return errorResponse(err.message, 'AUTH_ERROR', 403)
-    return errorResponse('Failed to fetch queue stats', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to fetch queue stats')
   }
 }

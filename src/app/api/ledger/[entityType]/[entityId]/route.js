@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { canManageHospital, canManageLab } from '@/lib/utils/entityAccess'
@@ -44,6 +45,6 @@ export async function GET(request, { params }) {
     })
   } catch (err) {
     console.error('[Ledger GET]', err.message)
-    return errorResponse('Failed to fetch ledger', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to fetch ledger')
   }
 }

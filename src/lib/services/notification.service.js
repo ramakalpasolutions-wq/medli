@@ -51,3 +51,33 @@ export async function notifyHospitalApproved({ hospitalId, contactEmail, hospita
     hospitalId,
   })
 }
+
+/*
+ * Staff push (hospital admin / lab admin / doctor).
+ *
+ * `bookingId` is the Booking document id. The push worker resolves the
+ * recipients (Hospital.adminUserId, Lab.adminUserId, Doctor.userId) and
+ * their device tokens. Deterministic jobIds keep webhook + verify + status
+ * from pushing the same confirmation twice. Never throws.
+ */
+async function queueStaffBookingPush(jobName, bookingId) {
+  if (!bookingId) return
+
+  try {
+    await pushQueue.add(
+      jobName,
+      { bookingId: String(bookingId) },
+      { jobId: `${jobName}-${bookingId}` },
+    )
+  } catch (error) {
+    console.error(`[Staff push] ${jobName} queue failed:`, error?.message)
+  }
+}
+
+export async function notifyStaffBookingConfirmed({ bookingId }) {
+  await queueStaffBookingPush('staff_booking_confirmed', bookingId)
+}
+
+export async function notifyStaffBookingCancelled({ bookingId }) {
+  await queueStaffBookingPush('staff_booking_cancelled', bookingId)
+}

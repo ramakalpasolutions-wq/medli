@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { NextResponse } from 'next/server'
 import { resolveLocation } from '@/lib/utils/geocode'
 import { guardSuperAdmin, guardLabManager } from '@/lib/middleware/guards'
@@ -139,6 +140,6 @@ export async function POST(request) {
 
   } catch (err) {
     console.error('[Bulk Upload Labs Exception]', err)
-    return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 })
+    return apiError(err, 'Something went wrong. Please try again.')
   }
 }

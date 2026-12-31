@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }         from '@/lib/prisma'
 import { cache }          from '@/lib/cache'
 import { verifyAuth }     from '@/lib/middleware/auth.middleware'
@@ -69,11 +70,8 @@ if (hospital.contactEmail) {
       return successResponse(updated, 'Hospital approved successfully')
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[PATCH /api/hospitals/[id]/approve]', error)
-      return errorResponse('Failed to approve hospital', 500)
+      return apiError(error, 'Failed to approve hospital')
     }
   })
 }

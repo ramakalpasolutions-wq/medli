@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import { cache } from '@/lib/cache'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
@@ -12,6 +13,7 @@ export async function DELETE(request, { params }) {
   try {
     const { id, exId } = await params
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     checkRole(user, 'super_admin', 'hospital_admin', 'doctor')
 
     const doctor = await prisma.doctor.findUnique({ where: { id } })
@@ -51,9 +53,6 @@ export async function DELETE(request, { params }) {
     return successResponse(updated, 'Exception removed')
   } catch (err) {
     console.error('[Doctor Exception DELETE]', err.message)
-    if (err.message.includes('Access denied') || err.message.includes('token')) {
-      return errorResponse(err.message, 'AUTH_ERROR', 403)
-    }
-    return errorResponse('Failed to remove exception', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to remove exception')
   }
 }

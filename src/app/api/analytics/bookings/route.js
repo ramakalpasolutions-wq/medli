@@ -1,4 +1,7 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
+import { isRevenueBooking } from '@/lib/utils/payout'
+import { getRegionScope, bookingsInScope } from '@/lib/utils/regionScope'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole } from '@/lib/middleware/rbac.middleware'
 import { getDateRange, buildChartData } from '@/lib/utils/helpers'
@@ -30,12 +33,16 @@ export async function GET(request) {
         ...(type && { type }),
       }
 
+      const scope = await getRegionScope(user)
+      if (scope) Object.assign(where, bookingsInScope(scope))
+
       if (user.role === 'hospital_admin') {
         const hospital = await prisma.hospital.findFirst({
           where: { adminUserId: user.id },
           select: { id: true },
         })
-        if (hospital) where.hospitalId = hospital.id
+        if (!hospital) return errorResponse('No hospital is linked to this account', 403)
+        where.hospitalId = hospital.id
       }
 
       if (user.role === 'lab_admin') {
@@ -43,7 +50,8 @@ export async function GET(request) {
           where: { adminUserId: user.id },
           select: { id: true },
         })
-        if (lab) where.labId = lab.id
+        if (!lab) return errorResponse('No lab is linked to this account', 403)
+        where.labId = lab.id
       }
 
       const bookings = await prisma.booking.findMany({
@@ -52,6 +60,7 @@ export async function GET(request) {
           id: true,
           type: true,
           status: true,
+          paymentStatus: true,
           labStatus: true,
           totalAmount: true,
           createdAt: true,
@@ -61,7 +70,7 @@ export async function GET(request) {
 
       const summary = {
         totalBookings: bookings.length,
-        totalRevenue: bookings.reduce((sum, b) => sum + Number(b.totalAmount || 0), 0),
+        totalRevenue: bookings.filter(isRevenueBooking).reduce((sum, b) => sum + Number(b.totalAmount || 0), 0),
       }
 
       const byStatusMap = {}
@@ -98,11 +107,8 @@ export async function GET(request) {
         period: { from, to, preset },
       })
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[GET /api/analytics/bookings]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

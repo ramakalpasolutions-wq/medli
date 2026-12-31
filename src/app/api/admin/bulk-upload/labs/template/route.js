@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { NextResponse } from 'next/server'
 import * as XLSX from 'xlsx'
 
@@ -89,6 +90,6 @@ export async function GET() {
     })
   } catch (err) {
     console.error('[Lab Template Download]', err)
-    return NextResponse.json({ success: false, error: 'Failed to generate template' }, { status: 500 })
+    return apiError(err, 'Failed to generate template')
   }
 }

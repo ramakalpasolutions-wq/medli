@@ -1,5 +1,7 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }     from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
+import { getRegionScope, bookingsInScope } from '@/lib/utils/regionScope'
 import { checkRole }  from '@/lib/middleware/rbac.middleware'
 import {
   getPaginationParams,
@@ -32,12 +34,16 @@ export async function GET(request) {
       if (status) where.status = status
       if (dateFrom || dateTo) {
         where.createdAt = {}
-        if (dateFrom) where.createdAt.gte = new Date(dateFrom)
+        if (dateFrom) where.createdAt.gte = new Date(`${dateFrom}T00:00:00.000+05:30`)
         if (dateTo) {
-          const end = new Date(dateTo)
-          end.setHours(23, 59, 59, 999)
-          where.createdAt.lte = end
+          where.createdAt.lte = new Date(`${dateTo}T23:59:59.999+05:30`)
         }
+      }
+
+      const scope = await getRegionScope(user)
+      if (scope) {
+        const own = await prisma.booking.findMany({ where: bookingsInScope(scope), select: { id: true } })
+        where.bookingId = { in: own.map((b) => b.id) }
       }
 
       const [payments, total] = await Promise.all([
@@ -57,11 +63,8 @@ export async function GET(request) {
       )
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[GET /api/payments]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

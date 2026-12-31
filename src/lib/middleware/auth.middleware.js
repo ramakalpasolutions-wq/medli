@@ -1,5 +1,6 @@
 import { NextResponse }      from 'next/server'
 import { verifyAccessToken } from '@/lib/utils/jwt'
+import { loadActiveUser }    from '@/lib/utils/session'
 
 export function extractToken(request) {
   const cookieToken = request.cookies.get('accessToken')?.value
@@ -68,13 +69,35 @@ async function _authCore(request, handler) {
       )
     }
 
-    // Normalise payload — some tokens use 'id', ensure 'userId' always exists
+    // ── Check the account itself ────────────────────────────────────
+    // Blocked accounts and disabled hospitals / labs / doctors lose access
+    // straight away, and the role comes from the database, not the token.
+    let session
+    try {
+      session = await loadActiveUser(decoded.userId || decoded.id || decoded.sub)
+    } catch (error) {
+      console.error('[withAuth] account lookup failed:', error?.message)
+      if (!handler) throw error // a database outage is not "logged out"
+      return NextResponse.json(
+        { success: false, error: 'Service is temporarily unavailable. Please try again.' },
+        { status: 503 }
+      )
+    }
+
+    if (!session.ok) {
+      if (!handler) return null
+      return NextResponse.json(
+        { success: false, error: session.error, code: session.code },
+        { status: session.status }
+      )
+    }
+
     const user = {
-      userId: decoded.userId || decoded.id || decoded.sub,
-      id:     decoded.userId || decoded.id || decoded.sub, // backward compat
-      role:   decoded.role,
-      phone:  decoded.phone,
-      email:  decoded.email,
+      userId: session.user.id,
+      id:     session.user.id, // backward compat
+      role:   session.user.role,
+      phone:  session.user.phone,
+      email:  session.user.email,
     }
 
     // ── Pattern B — no handler, return user directly ─────────────────
@@ -89,11 +112,11 @@ async function _authCore(request, handler) {
       )
     }
 
-    return handler(request, user)
+    return await handler(request, user)
 
   } catch (error) {
     console.error('[withAuth]', error?.message)
-    if (!handler) return null
+    if (!handler) throw error
     return NextResponse.json(
       { success: false, error: 'Authentication error' },
       { status: 500 }

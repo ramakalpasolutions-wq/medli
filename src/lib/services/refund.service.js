@@ -4,6 +4,9 @@ import { prisma } from '../prisma.js'
 import { generateRefundNumber } from '../utils/helpers.js'
 import { emailQueue, smsQueue } from '../queues/setup.js'
 import { getCashfreeBaseUrl } from '../utils/cashfree.js'
+import { getSetting } from '../utils/platformSettings.js'
+import { HttpError } from '../utils/httpError.js'
+import { createCreditNote } from './invoice.service.js'
 
 const CASHFREE_API_VERSION =
   process.env.CASHFREE_API_VERSION || '2025-01-01'
@@ -65,14 +68,11 @@ function getCashfreeErrorMessage(data, fallback) {
 }
 
 /**
- * MEDLI cancellation policy.
- *
- * > 24 hours  = 100%
- * 12-24 hours = 50%
- * 4-12 hours  = 25%
- * < 4 hours   = 0%
+ * MEDLI cancellation policy, from Super Admin → Settings → Cancellation
+ * (100% / 50% / 25% / 0% until it is changed there).
  */
-export function calculateRefundAmount(booking) {
+export async function calculateRefundAmount(booking) {
+  const policy = await getSetting('cancellation_policy')
   const startTime = new Date(booking.startTime)
 
   if (Number.isNaN(startTime.getTime())) {
@@ -86,11 +86,13 @@ export function calculateRefundAmount(booking) {
   let refundPercent = 0
 
   if (hoursUntilStart > 24) {
-    refundPercent = 100
+    refundPercent = policy.above24h
   } else if (hoursUntilStart >= 12) {
-    refundPercent = 50
+    refundPercent = policy['12to24h']
   } else if (hoursUntilStart >= 4) {
-    refundPercent = 25
+    refundPercent = policy['4to12h']
+  } else if (hoursUntilStart > 0) {
+    refundPercent = policy.below4h
   }
 
   const bookingAmount =
@@ -226,7 +228,8 @@ async function fetchCashfreeRefund({
       getCashfreeErrorMessage(
         data,
         `Unable to fetch Cashfree refund (${response.status})`
-      )
+      ),
+      { cause: { httpStatus: response.status } }
     )
   }
 
@@ -298,6 +301,13 @@ async function applyRefundResult({
         failureReason,
       },
     })
+
+  // Cashfree accepted the refund, so the patient gets a credit note. A
+  // refund that failed gets none until a retry goes through.
+  if (!isFailed) {
+    await createCreditNote(booking, refund.refundAmount, refund.refundPercent)
+      .catch((err) => console.error('[Refund] Credit note failed:', err?.message))
+  }
 
   if (isCompleted) {
     /*
@@ -431,6 +441,9 @@ export async function processRefund({
   // Skip the cancellation policy and refund everything (used when we
   // cancel on the patient's behalf, e.g. their slot was taken).
   fullRefund = false,
+  // Exact amount already decided earlier (a retry must pay what was promised
+  // when the booking was cancelled, not what today's date would give).
+  fixed = null,
 }) {
   console.log(
     '[REFUND] processRefund:',
@@ -470,13 +483,15 @@ export async function processRefund({
   const {
     refundPercent,
     refundAmount,
-  } = fullRefund
+  } = fixed
+    ? fixed
+    : fullRefund
     ? {
         refundPercent: 100,
         refundAmount:
           Math.round(Number(booking.totalAmount || 0) * 100) / 100,
       }
-    : calculateRefundAmount(booking)
+    : await calculateRefundAmount(booking)
 
   if (refundAmount <= 0) {
     throw new Error(
@@ -815,9 +830,7 @@ export async function syncRefundStatus(
     })
 
   if (!refund) {
-    throw new Error(
-      'Refund not found'
-    )
+    throw new HttpError(404, 'Refund not found')
   }
 
   if (
@@ -919,14 +932,13 @@ export async function retryRefund({
     })
 
   if (!refund) {
-    throw new Error(
-      'Refund not found'
-    )
+    throw new HttpError(404, 'Refund not found')
   }
 
   if (refund.status !== 'failed') {
-    throw new Error(
-      'Only failed refunds can be retried'
+    throw new HttpError(
+      409,
+      `This refund is ${refund.status}. Only a failed refund can be retried.`
     )
   }
 
@@ -979,15 +991,27 @@ export async function retryRefund({
         cashfreeRefund.refund_status
       )
 
-      return await applyRefundResult({
-        booking,
-        payment,
-        refund,
-        cashfreeRefund,
-      })
+      // Cashfree itself rejected the old one: fall through to a new refund.
+      if (mapCashfreeRefundStatus(cashfreeRefund.refund_status) !== 'failed') {
+        return await applyRefundResult({
+          booking,
+          payment,
+          refund,
+          cashfreeRefund,
+        })
+      }
     } catch (error) {
+      // Only start a new refund when Cashfree clearly says the old one does
+      // not exist. If it could not be asked, the old one may have gone
+      // through, and a second one would pay the patient twice.
+      if (error?.cause?.httpStatus !== 404) {
+        throw new HttpError(
+          502,
+          `Could not check the earlier refund with Cashfree (${error.message}). Please try again.`
+        )
+      }
       console.log(
-        '[Refund Retry] Previous refund not recoverable:',
+        '[Refund Retry] Previous refund not found at Cashfree:',
         error.message
       )
     }
@@ -1010,5 +1034,12 @@ export async function retryRefund({
     reason:
       refund.reason ||
       'Retry refund',
+
+    fixed: refund.refundAmount > 0
+      ? {
+          refundPercent: refund.refundPercent,
+          refundAmount:  refund.refundAmount,
+        }
+      : null,
   })
 }

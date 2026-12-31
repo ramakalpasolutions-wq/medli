@@ -1,5 +1,7 @@
 
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
+import { REVENUE_BOOKING_WHERE } from '@/lib/utils/payout'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 
 export const dynamic = 'force-dynamic'
@@ -52,7 +54,7 @@ export async function GET(request) {
     const { day, start, end } = indiaDayRange()
     const base = { hospitalId: hospital.id }
     const today = { ...base, startTime: { gte: start, lt: end } }
-    const paid = { paymentStatus: 'paid' }
+    const paid = REVENUE_BOOKING_WHERE
 
     const [
       totalBookings,
@@ -110,9 +112,6 @@ export async function GET(request) {
     )
   } catch (error) {
     console.error('[GET /api/hospital-admin/dashboard]', error)
-    return Response.json(
-      { success: false, message: 'Unable to load hospital statistics' },
-      { status: 500 }
-    )
+    return apiError(error, 'Unable to load hospital statistics')
   }
 }

@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }     from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import {
@@ -18,7 +19,7 @@ export async function GET(request, { params }) {
       const { id } = await params
 
       // ✅ user.userId
-      if (user.userId !== id && !['super_admin', 'regional_manager'].includes(user.role)) {
+      if (user.userId !== id && user.role !== 'super_admin') {
         return errorResponse('Access denied', 403)
       }
 
@@ -48,7 +49,7 @@ export async function GET(request, { params }) {
       return paginatedResponse(bookings, buildPaginationMeta(total, page, limit), 'bookings')
     } catch (error) {
       console.error('[GET /api/users/[id]/bookings]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

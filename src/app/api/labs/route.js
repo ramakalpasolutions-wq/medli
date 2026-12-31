@@ -2,19 +2,24 @@
 // ✅ FIXED: Public listing always filters inactive labs.
 //           Only super_admin / regional_manager can see inactive ones.
 
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }     from '@/lib/prisma'
 import { resolveLocation } from '@/lib/utils/geocode'
+import { getRegionScope } from '@/lib/utils/regionScope'
+import { publicPlace } from '@/lib/utils/publicFields'
+import { placeInputError, feeOrDefault } from '@/lib/utils/placeInput'
+import { getSetting } from '@/lib/utils/platformSettings'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole }  from '@/lib/middleware/rbac.middleware'
 import {
   getPaginationParams,
   slugify,
   buildPaginationMeta,
+  escapeSearch,
 } from '@/lib/utils/helpers'
 import {
   sanitizeInput,
   sanitizeName,
-  validateRequired,
 } from '@/lib/utils/validators'
 import {
   successResponse,
@@ -57,13 +62,9 @@ export async function GET(request) {
     }
 
     // ── Determine caller role ────────────────────────────────────────────────
-    let callerRole = null
-    try {
-      const user = await verifyAuth(request)
-      if (user) callerRole = user.role
-    } catch {
-      // unauthenticated — fine
-    }
+    const caller = await verifyAuth(request) // null for visitors
+    const callerRole = caller?.role || null
+    const scope = await getRegionScope(caller)
 
     const isSuperOrRegional =
       callerRole === 'super_admin' || callerRole === 'regional_manager'
@@ -73,8 +74,8 @@ export async function GET(request) {
 
     if (search) {
       where.OR = [
-        { name: { contains: search, mode: 'insensitive' } },
-        { slug: { contains: search, mode: 'insensitive' } },
+        { name: { contains: escapeSearch(search), mode: 'insensitive' } },
+        { slug: { contains: escapeSearch(search), mode: 'insensitive' } },
       ]
     }
 
@@ -93,6 +94,7 @@ export async function GET(request) {
       if (isActive !== null && isActive !== '' && isActive !== undefined) {
         where.isActive = isActive === 'true'
       }
+      if (scope) where.regionId = { in: scope.regionIds }
     } else {
       // ✅ Everyone else always sees only active + approved labs
       where.isApproved = true
@@ -120,14 +122,14 @@ export async function GET(request) {
     ])
 
     return paginatedResponse(
-      labs,
+      isSuperOrRegional ? labs : labs.map(publicPlace),
       buildPaginationMeta(total, page, limit),
       'labs',
     )
 
   } catch (error) {
     console.error('[GET /api/labs]', error)
-    return errorResponse('Internal server error', 500)
+    return apiError(error, 'Something went wrong. Please try again.')
   }
 }
 
@@ -140,8 +142,19 @@ export async function POST(request) {
       checkRole(user, 'super_admin', 'regional_manager')
 
       const body    = await request.json()
-      const missing = validateRequired(body, ['name'])
-      if (missing.length) return errorResponse(`Missing: ${missing.join(', ')}`, 400)
+      const invalid = placeInputError(body, { nameRequired: true })
+      if (invalid) return errorResponse(invalid, 'VALIDATION_ERROR', 400)
+
+      // A regional manager adds places to a region of their own.
+      const scope = await getRegionScope(user)
+      const regionId = body.regionId || scope?.regionIds[0] || undefined
+      if (scope && !scope.regionIds.includes(regionId)) {
+        return errorResponse(
+          scope.regionIds.length ? 'You can add places to your own region only' : 'No region is assigned to you yet',
+          'FORBIDDEN',
+          403
+        )
+      }
 
       const name = sanitizeName(body.name)
       if (!name) return errorResponse('Invalid lab name', 400)
@@ -168,12 +181,13 @@ export async function POST(request) {
           homeCollection:     body.homeCollection || defaultHomeCollection,
           walkInSlots:        Array.isArray(body.walkInSlots) ? body.walkInSlots : [],
           contactPhone:       sanitizeInput(body.contactPhone || ''),
-          contactEmail:       sanitizeInput(body.contactEmail || ''),
+          contactEmail:       sanitizeInput(body.contactEmail || '').toLowerCase(),
           adminUserId:        body.adminUserId || undefined,
-          regionId:           body.regionId    || undefined,
-          platformFeePercent:
-            Number(body.platformFeePercent) ||
-            parseFloat(process.env.DEFAULT_PLATFORM_FEE_LAB || '8'),
+          regionId,
+          platformFeePercent: feeOrDefault(
+            body.platformFeePercent,
+            (await getSetting('platform_fee_defaults')).lab
+          ),
           rating:     { average: 0, count: 0 },
           isApproved: user.role === 'super_admin',
           isActive:   true,
@@ -183,11 +197,8 @@ export async function POST(request) {
       return successResponse(lab, 'Lab created successfully', 201)
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[POST /api/labs]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

@@ -1,8 +1,10 @@
 // C:\Users\ASUS\medli2\src\app\api\settlements\[id]\confirm\route.js
 
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }         from '@/lib/prisma'
 import { verifyAuth }     from '@/lib/middleware/auth.middleware'
 import { checkRole }      from '@/lib/middleware/rbac.middleware'
+import { confirmSettlement } from '@/lib/services/settlement.service'
 import { logAdminAction } from '@/lib/middleware/audit.middleware'
 import {
   successResponse,
@@ -46,58 +48,13 @@ export async function POST(request, { params }) {
         )
       }
 
-      const settlement = await prisma.settlement.findUnique({
-        where: { id },
+      const settlement = await prisma.settlement.findUnique({ where: { id } })
+      const updated = await confirmSettlement({
+        settlementId: id,
+        utrNumber,
+        transferMode,
+        confirmedBy:  user.userId,
       })
-
-      if (!settlement) {
-        return errorResponse('Settlement not found', 404)
-      }
-
-      /* ── Status checks ── */
-      if (settlement.status === 'completed') {
-        return errorResponse('Settlement is already completed', 400)
-      }
-      if (settlement.status === 'failed') {
-        return errorResponse('Cannot confirm a failed settlement', 400)
-      }
-
-      /* ── Update settlement WITH transferMode ── */
-      const updated = await prisma.settlement.update({
-        where: { id },
-        data: {
-          status:        'completed',
-          utrNumber,                              // ✅ saved
-          transferMode,                           // ✅ NOW saved (was missing!)
-          transferredAt: new Date(),
-          confirmedBy:   user.userId,
-        },
-      })
-
-      console.log('[confirm-settlement] ✅ Saved:', {
-        id:           updated.id,
-        utr:          updated.utrNumber,
-        mode:         updated.transferMode,
-        transferred:  updated.transferredAt,
-      })
-
-      /* ── Mark associated bookings as settled ── */
-      if (settlement.bookingIds && settlement.bookingIds.length > 0) {
-        try {
-          await prisma.booking.updateMany({
-            where: { id: { in: settlement.bookingIds } },
-            data:  {
-              isSettled:    true,
-              settlementId: settlement.id,
-            },
-          })
-          console.log(
-            `[confirm-settlement] Marked ${settlement.bookingIds.length} bookings as settled`
-          )
-        } catch (bookErr) {
-          console.warn('[confirm-settlement] Failed to mark bookings:', bookErr?.message)
-        }
-      }
 
       /* ── Audit log ── */
       logAdminAction(
@@ -133,13 +90,7 @@ export async function POST(request, { params }) {
     } catch (error) {
       console.error('[POST /api/settlements/[id]/confirm] FATAL:', error)
 
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
-      return errorResponse(
-        `Failed to confirm settlement: ${error.message || 'Unknown'}`,
-        500
-      )
+      return apiError(error, 'Failed to confirm settlement')
     }
   })
 }

@@ -1,6 +1,6 @@
 // src/lib/services/invoice.service.js
 
-import { prisma } from '@/lib/prisma'
+import { prisma } from '../prisma.js'
 
 /**
  * Generates a unique invoice number
@@ -252,7 +252,7 @@ export async function createBookingInvoice(
             booking.platformFee || 0,
 
           gstPercent:
-            booking.gstPercent || 18,
+            booking.gstPercent ?? 18,
 
           gst:
             booking.gst || 0,

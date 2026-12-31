@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }     from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import {
@@ -48,7 +49,7 @@ export async function PATCH(request, { params }) {
       return successResponse(updated, 'FCM token updated')
     } catch (error) {
       console.error('[PATCH /api/users/[id]/fcm-token]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

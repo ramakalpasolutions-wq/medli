@@ -4,8 +4,24 @@ import prisma from '../prisma.js'
 import { decrypt } from '../utils/encryption.js'
 import { generateSettlementNumber } from '../utils/helpers.js'
 import { emailQueue } from '../queues/setup.js'
+import { HttpError } from '../utils/httpError.js'
+import {
+  computePayout,
+  PAYABLE_BOOKING_WHERE,
+  PAYOUT_BOOKING_SELECT,
+  OPEN_SETTLEMENT_STATUSES,
+} from '../utils/payout.js'
 
-// ─── Calculate settlement preview ────────────────────────────────────────────
+// ─── Which bookings are owed, and how much ───────────────────────────────────
+
+/** Bookings already inside a started, not yet finished settlement. */
+export async function bookingIdsInOpenSettlements(entity = null) {
+  const open = await prisma.settlement.findMany({
+    where:  { status: { in: OPEN_SETTLEMENT_STATUSES }, ...(entity || {}) },
+    select: { bookingIds: true },
+  })
+  return new Set(open.flatMap((s) => s.bookingIds || []))
+}
 
 export async function calculateSettlement({
   entityType,
@@ -13,14 +29,14 @@ export async function calculateSettlement({
   periodFrom,
   periodTo
 }) {
-  const where = {
-    isSettled:     false,
-    paymentStatus: 'paid',
-    status:        { in: ['confirmed', 'completed'] }
+  if (!['hospital', 'lab'].includes(entityType)) {
+    throw new HttpError(400, 'entityType must be hospital or lab')
   }
 
-  if (entityType === 'hospital') where.hospitalId = entityId
-  else where.labId = entityId
+  const where = {
+    ...PAYABLE_BOOKING_WHERE,
+    ...(entityType === 'hospital' ? { hospitalId: entityId } : { labId: entityId }),
+  }
 
   if (periodFrom || periodTo) {
     where.startTime = {}
@@ -28,34 +44,51 @@ export async function calculateSettlement({
     if (periodTo)   where.startTime.lte = new Date(periodTo)
   }
 
-  const bookings = await prisma.booking.findMany({ where })
+  const [rows, taken] = await Promise.all([
+    prisma.booking.findMany({ where, select: PAYOUT_BOOKING_SELECT }),
+    bookingIdsInOpenSettlements({ entityType, entityId }),
+  ])
+  const bookings = rows.filter((b) => !taken.has(b.id))
 
-  const grossAmount = bookings.reduce((s, b) => s + (b.totalAmount || 0), 0)
-  const platformFee = bookings.reduce((s, b) => s + (b.platformFee || 0), 0)
-  const gst         = bookings.reduce((s, b) => s + (b.gst || 0), 0)
-  const couponAbsorbed = bookings.reduce(
-    (s, b) => s + (b.adminCouponDiscount || 0),
-    0
-  )
-  const refundsDeducted = bookings
-    .filter(b => b.paymentStatus === 'refunded')
-    .reduce((s, b) => s + (b.refundAmount || 0), 0)
+  return { ...computePayout(bookings), bookingIds: bookings.map((b) => b.id) }
+}
 
-  const netSettlementAmount =
-    Math.round(
-      (grossAmount - platformFee - gst - couponAbsorbed - refundsDeducted) *
-        100
-    ) / 100
+/** The account payouts go to: the linked one, else the primary one on file. */
+export async function getPayoutBankAccount(entityType, entityId, bankAccountId) {
+  if (bankAccountId) {
+    const linked = await prisma.bankAccount.findUnique({ where: { id: bankAccountId } })
+    if (linked) return linked
+  }
+  return prisma.bankAccount.findFirst({
+    where: { entityType, entityId, isPrimary: true, isActive: true },
+  })
+}
+
+/** What the super admin types into the bank to pay this settlement. */
+export async function getTransferInstructions(settlement) {
+  const bank = settlement.bankAccountId
+    ? await prisma.bankAccount.findUnique({ where: { id: settlement.bankAccountId } })
+    : null
+
+  // The account number frozen into the settlement wins over later edits.
+  const stored = settlement.beneficiaryAccount || bank?.accountNumber || ''
+  let accountNumber = stored
+  try {
+    accountNumber = decrypt(stored) || stored
+  } catch {
+    // Older rows may hold a plain number.
+  }
 
   return {
-    totalBookings:      bookings.length,
-    grossAmount:        Math.round(grossAmount * 100) / 100,
-    platformFee:        Math.round(platformFee * 100) / 100,
-    gst:                Math.round(gst * 100) / 100,
-    couponAbsorbed:     Math.round(couponAbsorbed * 100) / 100,
-    refundsDeducted:    Math.round(refundsDeducted * 100) / 100,
-    netSettlementAmount,
-    bookingIds:         bookings.map(b => b.id)
+    amount:          settlement.netSettlementAmount,
+    beneficiaryName: settlement.beneficiaryName || bank?.accountHolderName || null,
+    accountNumber,
+    ifscCode:        settlement.beneficiaryIFSC || bank?.ifscCode || null,
+    bankName:        settlement.bankName || bank?.bankName || null,
+    accountType:     bank?.accountType || null,
+    upiId:           bank?.upiId || null,
+    referenceNote:   settlement.settlementNumber,
+    note: `Transfer ₹${settlement.netSettlementAmount} to ${settlement.entityName || 'the account below'}. Use reference: ${settlement.settlementNumber}`,
   }
 }
 
@@ -77,43 +110,26 @@ export async function initiateSettlement({
   })
 
   if (calc.totalBookings === 0) {
-    throw new Error('No unsettled paid bookings found for this entity')
+    throw new HttpError(409, 'Nothing to pay: no completed, paid bookings are waiting. They may already be in a started settlement.')
+  }
+  if (calc.netSettlementAmount <= 0) {
+    throw new HttpError(409, 'Nothing to pay: the net amount is ₹0')
   }
 
-  // Get entity details
-  let entityName  = ''
-  let bankAccount = null
+  const entity = await prisma[entityType].findUnique({
+    where:  { id: entityId },
+    select: { name: true, bankAccountId: true },
+  })
+  if (!entity) throw new HttpError(404, `${entityType === 'lab' ? 'Lab' : 'Hospital'} not found`)
 
-  if (entityType === 'hospital') {
-    const hospital = await prisma.hospital.findUnique({
-      where: { id: entityId }
-    })
-    entityName = hospital?.name || ''
-
-    if (hospital?.bankAccountId) {
-      bankAccount = await prisma.bankAccount.findUnique({
-        where: { id: hospital.bankAccountId }
-      })
-    }
-  } else {
-    const lab = await prisma.lab.findUnique({ where: { id: entityId } })
-    entityName = lab?.name || ''
-
-    if (lab?.bankAccountId) {
-      bankAccount = await prisma.bankAccount.findUnique({
-        where: { id: lab.bankAccountId }
-      })
-    }
-  }
+  const entityName  = entity.name
+  const bankAccount = await getPayoutBankAccount(entityType, entityId, entity.bankAccountId)
 
   if (!bankAccount) {
-    throw new Error('No bank account found for this entity')
+    throw new HttpError(400, 'No bank account found for this entity')
   }
-
   if (!bankAccount.isVerified) {
-    throw new Error(
-      'Bank account must be verified before initiating settlement'
-    )
+    throw new HttpError(400, 'Bank account must be verified before initiating settlement')
   }
 
   const settlementNumber = generateSettlementNumber()
@@ -146,29 +162,30 @@ export async function initiateSettlement({
     }
   })
 
-  // Safely decrypt account number for admin display
-  let decryptedAccount = bankAccount.accountNumber || ''
-  try {
-    decryptedAccount = decrypt(bankAccount.accountNumber)
-  } catch {
-    // If decrypt fails, show as-is (may already be plain)
-    decryptedAccount = bankAccount.accountNumber || ''
+  // Two "Start" clicks at the same moment: the earlier one keeps the
+  // bookings, the later one is withdrawn.
+  const clash = await prisma.settlement.findFirst({
+    where: {
+      id:         { lt: settlement.id },
+      entityType,
+      entityId,
+      status:     { in: OPEN_SETTLEMENT_STATUSES },
+      bookingIds: { hasSome: calc.bookingIds },
+    },
+    select: { settlementNumber: true },
+  })
+  if (clash) {
+    await prisma.settlement.delete({ where: { id: settlement.id } })
+    throw new HttpError(409, `These bookings are already in settlement ${clash.settlementNumber}`)
   }
 
-  return {
-    settlement,
-    transferInstructions: {
-      amount:          calc.netSettlementAmount,
-      beneficiaryName: bankAccount.accountHolderName,
-      accountNumber:   decryptedAccount,
-      ifscCode:        bankAccount.ifscCode,
-      bankName:        bankAccount.bankName,
-      accountType:     bankAccount.accountType,
-      upiId:           bankAccount.upiId,
-      referenceNote:   settlementNumber,
-      note: `Transfer ₹${calc.netSettlementAmount} to ${entityName}. Use reference: ${settlementNumber}`
-    }
-  }
+  return { settlement, transferInstructions: await getTransferInstructions(settlement) }
+}
+
+/** Used by the background "settle everyone" job. */
+export async function processSettlement(args) {
+  const { settlement } = await initiateSettlement(args)
+  return settlement
 }
 
 // ─── Step 2: Admin confirms with UTR after manual bank transfer ───────────────
@@ -183,46 +200,78 @@ export async function confirmSettlement({
     where: { id: settlementId }
   })
 
-  if (!settlement) throw new Error('Settlement not found')
+  if (!settlement) throw new HttpError(404, 'Settlement not found')
 
-  if (settlement.status !== 'processing') {
-    throw new Error(
-      `Cannot confirm settlement with status: ${settlement.status}. Only "processing" settlements can be confirmed.`
-    )
+  if (settlement.status === 'completed') throw new HttpError(409, 'Settlement is already completed')
+  if (settlement.status === 'failed') throw new HttpError(409, 'Cannot confirm a failed or cancelled settlement')
+  if (!utrNumber || !utrNumber.trim()) throw new HttpError(400, 'UTR number is required to confirm settlement')
+
+  const utr = utrNumber.trim().toUpperCase()
+  const ids = settlement.bookingIds || []
+
+  const [sameUtr, alreadyPaid] = await Promise.all([
+    prisma.settlement.findFirst({
+      where:  { utrNumber: utr, status: 'completed', id: { not: settlementId } },
+      select: { settlementNumber: true },
+    }),
+    ids.length
+      ? prisma.booking.count({ where: { id: { in: ids }, isSettled: true, settlementId: { not: settlementId } } })
+      : 0,
+  ])
+  if (sameUtr) {
+    throw new HttpError(409, `This UTR is already recorded on settlement ${sameUtr.settlementNumber}. Check the number.`)
+  }
+  if (alreadyPaid) {
+    throw new HttpError(409, `${alreadyPaid} booking${alreadyPaid === 1 ? ' in this settlement was' : 's in this settlement were'} already paid out. Cancel it and start a new one.`)
   }
 
-  if (!utrNumber || !utrNumber.trim()) {
-    throw new Error('UTR number is required to confirm settlement')
-  }
-
-  const updated = await prisma.settlement.update({
-    where: { id: settlementId },
+  // Only one confirm can win, even if two arrive together.
+  const claimed = await prisma.settlement.updateMany({
+    where: { id: settlementId, status: { in: OPEN_SETTLEMENT_STATUSES } },
     data: {
       status:        'completed',
-      utrNumber:     utrNumber.trim(),
+      utrNumber:     utr,
       transferMode:  transferMode || 'NEFT',
       transferredAt: new Date(),
       confirmedBy
     }
   })
+  if (claimed.count !== 1) throw new HttpError(409, 'This settlement was just changed. Refresh and try again.')
 
-  // Mark all bookings as settled
-  if (settlement.bookingIds && settlement.bookingIds.length > 0) {
+  if (ids.length) {
     await prisma.booking.updateMany({
-      where: { id: { in: settlement.bookingIds } },
+      where: { id: { in: ids } },
       data:  { isSettled: true, settlementId }
     })
   }
 
-  // Email entity admin
-  await emailQueue.add('settlement_done', {
-    entityName:  settlement.entityName,
-    amount:      settlement.netSettlementAmount,
-    utrNumber:   utrNumber.trim(),
-    entityId:    settlement.entityId,
-    entityType:  settlement.entityType,
-    transferMode:transferMode || 'NEFT'
-  })
+  const updated = await prisma.settlement.findUnique({ where: { id: settlementId } })
+
+  // Tell the hospital / lab. A queue problem must not undo the payout.
+  try {
+    const entity = await prisma[settlement.entityType === 'lab' ? 'lab' : 'hospital'].findUnique({
+      where:  { id: settlement.entityId },
+      select: { contactEmail: true, adminUserId: true },
+    })
+    const admin = entity?.adminUserId
+      ? await prisma.user.findUnique({ where: { id: entity.adminUserId }, select: { email: true } })
+      : null
+    const to = admin?.email || entity?.contactEmail
+    if (to) {
+      await emailQueue.add('settlement_done', {
+        to,
+        entityName:       settlement.entityName,
+        settlementNumber: settlement.settlementNumber,
+        amount:           settlement.netSettlementAmount,
+        utrNumber:        utr,
+        entityId:         settlement.entityId,
+        entityType:       settlement.entityType,
+        transferMode:     transferMode || 'NEFT'
+      })
+    }
+  } catch (error) {
+    console.error('[Settlement] Email queue failed:', error?.message)
+  }
 
   return updated
 }
@@ -234,10 +283,10 @@ export async function cancelSettlement({ settlementId, reason, cancelledBy }) {
     where: { id: settlementId }
   })
 
-  if (!settlement) throw new Error('Settlement not found')
+  if (!settlement) throw new HttpError(404, 'Settlement not found')
 
-  if (settlement.status !== 'processing') {
-    throw new Error('Only processing settlements can be cancelled')
+  if (!OPEN_SETTLEMENT_STATUSES.includes(settlement.status)) {
+    throw new HttpError(409, `Cannot cancel a settlement that is already ${settlement.status}`)
   }
 
   return await prisma.settlement.update({

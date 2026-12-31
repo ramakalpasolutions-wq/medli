@@ -3,7 +3,10 @@
 import crypto from 'crypto'
 
 import { prisma } from '@/lib/prisma'
-import { queueBookingConfirmationEmail } from '@/lib/services/notification.service'
+import {
+  queueBookingConfirmationEmail,
+  notifyStaffBookingConfirmed,
+} from '@/lib/services/notification.service'
 
 import {
   queueBookingConfirmedWhatsapp,
@@ -633,6 +636,11 @@ export async function POST(
           updatedBooking.userId,
         bookingId:
           updatedBooking.bookingId,
+      })
+
+      // Push to hospital admin / lab admin / doctor (never throws).
+      await notifyStaffBookingConfirmed({
+        bookingId: updatedBooking.id,
       })
 
       // Online consultations need a Google Meet link.

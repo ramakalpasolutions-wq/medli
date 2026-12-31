@@ -1,4 +1,6 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }     from '@/lib/prisma'
+import { getRegionScope, bookingsInScope } from '@/lib/utils/regionScope'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole }  from '@/lib/middleware/rbac.middleware'
 import { getDateRange } from '@/lib/utils/helpers'
@@ -20,8 +22,9 @@ export async function GET(request) {
 
       const { from, to } = getDateRange(preset, dateFrom, dateTo)
 
+      const scope = await getRegionScope(user)
       const bookings = await prisma.booking.findMany({
-        where:   { createdAt: { gte: from, lte: to } },
+        where:   { createdAt: { gte: from, lte: to }, ...(scope && bookingsInScope(scope)) },
         orderBy: { createdAt: 'desc' },
         select: {
           bookingId:   true,
@@ -51,7 +54,7 @@ export async function GET(request) {
           b.platformFee,
           b.gst,
           b.totalAmount,
-          new Date(b.createdAt).toLocaleDateString('en-IN'),
+          new Date(b.createdAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }),
         ])
 
         const csv = [
@@ -71,11 +74,8 @@ export async function GET(request) {
       return errorResponse('Unsupported format. Use ?format=csv', 400)
 
     } catch (error) {
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
       console.error('[GET /api/analytics/export]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

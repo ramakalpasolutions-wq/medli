@@ -1,4 +1,6 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
+import { PAYABLE_BOOKING_WHERE } from '@/lib/utils/payout'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole } from '@/lib/middleware/rbac.middleware'
 import { settlementQueue } from '@/lib/queues/setup'
@@ -9,6 +11,7 @@ export function OPTIONS() { return handleOptions() }
 export async function POST(request) {
   try {
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     checkRole(user, 'super_admin')
 
     const body = await request.json()
@@ -26,7 +29,7 @@ export async function POST(request) {
 
     for (const h of hospitals) {
       const count = await prisma.booking.count({
-        where: { hospitalId: h.id, paymentStatus: 'paid', isSettled: false, status: { in: ['confirmed', 'completed'] } },
+        where: { hospitalId: h.id, ...PAYABLE_BOOKING_WHERE },
       })
       if (count > 0) {
         await settlementQueue.add('process_settlement', {
@@ -43,7 +46,7 @@ export async function POST(request) {
 
     for (const l of labs) {
       const count = await prisma.booking.count({
-        where: { labId: l.id, paymentStatus: 'paid', isSettled: false, status: { in: ['confirmed', 'completed'] } },
+        where: { labId: l.id, ...PAYABLE_BOOKING_WHERE },
       })
       if (count > 0) {
         await settlementQueue.add('process_settlement', {
@@ -64,6 +67,6 @@ export async function POST(request) {
     }, `${jobs.length} settlement jobs queued`)
   } catch (err) {
     console.error('[Settlement Process All]', err.message)
-    return errorResponse(err.message, 'SETTLEMENT_ERROR', 400)
+    return apiError(err, 'Could not process the settlement')
   }
 }

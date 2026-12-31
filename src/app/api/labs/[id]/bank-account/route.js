@@ -1,5 +1,6 @@
 // C:\Users\ASUS\medli2\src\app\api\labs\[id]\bank-account\route.js
 
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }     from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { encrypt }    from '@/lib/utils/encryption'
@@ -128,14 +129,8 @@ export async function PUT(request, { params }) {
     } catch (err) {
       console.error('[Lab BankAccount] FATAL:', err)
 
-      if (err.message?.includes('Access denied') || err.message?.includes('token')) {
-        return errorResponse(err.message, 403)
-      }
 
-      return errorResponse(
-        `Failed to update bank account: ${err.message || 'Unknown error'}`,
-        500
-      )
+      return apiError(err, 'Failed to update bank account')
     }
   })
 }

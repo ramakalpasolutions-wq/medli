@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { NextResponse }                  from 'next/server'
 import { withAuth }                      from '@/lib/middleware/auth.middleware'
 import { prisma }                        from '@/lib/prisma'
@@ -56,10 +57,7 @@ export async function POST(request) {
 
     } catch (error) {
       console.error('[POST /api/auth/change-password]', error)
-      return NextResponse.json(
-        { success: false, error: 'Internal server error' },
-        { status: 500 }
-      )
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

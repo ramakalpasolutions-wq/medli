@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { canManageDoctor } from '@/lib/utils/entityAccess'
@@ -8,6 +9,7 @@ export function OPTIONS() { return handleOptions() }
 export async function GET(request, { params }) {
   try {
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     const { id } = await params
 
     const booking = await prisma.booking.findUnique({
@@ -33,6 +35,6 @@ export async function GET(request, { params }) {
     return successResponse({ meetLink: booking.meetLink })
   } catch (err) {
     console.error('[Meet Link]', err.message)
-    return errorResponse('Failed to fetch meet link', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to fetch meet link')
   }
 }

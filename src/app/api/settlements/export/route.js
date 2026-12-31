@@ -1,4 +1,6 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
+import { getRegionScope, entitiesInScope } from '@/lib/utils/regionScope'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 
 function escapeCsv(value) {
@@ -6,9 +8,9 @@ function escapeCsv(value) {
   return `"${String(value).replace(/"/g, '""')}"`
 }
 
-export async function getSettlementCsv({ status, from, to }) {
-  const fromDate = new Date(`${from}T00:00:00.000Z`)
-  const toDate = new Date(`${to}T23:59:59.999Z`)
+export async function getSettlementCsv({ status, from, to, scope = null }) {
+  const fromDate = new Date(`${from}T00:00:00.000+05:30`)
+  const toDate = new Date(`${to}T23:59:59.999+05:30`)
 
   if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime())) {
     throw new Error('Invalid date range')
@@ -21,6 +23,7 @@ export async function getSettlementCsv({ status, from, to }) {
   const settlements = await prisma.settlement.findMany({
     where: {
       status,
+      ...(scope && entitiesInScope(scope)),
       createdAt: {
         gte: fromDate,
         lte: toDate,
@@ -79,6 +82,7 @@ export async function getSettlementCsv({ status, from, to }) {
 export async function GET(request) {
   try {
     const user = await verifyAuth(request)
+    if (!user) return Response.json({ success: false, error: 'Authentication required' }, { status: 401 })
 
     if (user.role !== 'super_admin' && user.role !== 'regional_manager') {
       return Response.json({ success: false, error: 'Access denied' }, { status: 403 })
@@ -96,7 +100,7 @@ export async function GET(request) {
       )
     }
 
-    const csv = await getSettlementCsv({ status, from, to })
+    const csv = await getSettlementCsv({ status, from, to, scope: await getRegionScope(user) })
 
     return new Response(csv, {
       status: 200,
@@ -107,9 +111,6 @@ export async function GET(request) {
     })
   } catch (err) {
     console.error('[Export Settlements CSV]', err.message)
-    return Response.json(
-      { success: false, error: err.message || 'Failed to export settlements' },
-      { status: 500 }
-    )
+    return apiError(err, 'Failed to export settlements')
   }
 }

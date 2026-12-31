@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }     from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import {
@@ -57,7 +58,7 @@ export async function PUT(request, { params }) {
       return successResponse(updatedMembers[idx], 'Family member updated')
     } catch (error) {
       console.error('[PUT /api/users/[id]/family/[memberId]]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }
@@ -92,7 +93,7 @@ export async function DELETE(request, { params }) {
       return successResponse({ id: memberId }, 'Family member removed')
     } catch (error) {
       console.error('[DELETE /api/users/[id]/family/[memberId]]', error)
-      return errorResponse('Internal server error', 500)
+      return apiError(error, 'Something went wrong. Please try again.')
     }
   })
 }

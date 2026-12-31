@@ -1,5 +1,6 @@
 // C:\Users\ASUS\medli2\src\app\api\bank-accounts\[id]\verify\route.js
 
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }     from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { checkRole }  from '@/lib/middleware/rbac.middleware'
@@ -72,10 +73,7 @@ export async function POST(request, { params }) {
         console.log(`[verify-bank] Decrypted: ****${accountNumber.slice(-4)}`)
       } catch (decErr) {
         console.error('[verify-bank] Decrypt failed:', decErr?.message)
-        return errorResponse(
-          'Could not read encrypted account number. Please re-enter bank details.',
-          500
-        )
+        return apiError(decErr, 'Could not read encrypted account number. Please re-enter bank details.')
       }
 
       /* ─── Determine verification mode ──────────────────────────── */
@@ -175,14 +173,8 @@ export async function POST(request, { params }) {
     } catch (error) {
       console.error('[POST /api/bank-accounts/[id]/verify] FATAL:', error)
 
-      if (error.message?.includes('Access denied')) {
-        return errorResponse(error.message, 403)
-      }
 
-      return errorResponse(
-        `Verification failed: ${error.message || 'Unknown error'}`,
-        500
-      )
+      return apiError(error, 'Verification failed')
     }
   })
 }

@@ -95,6 +95,7 @@ export function AuthProvider({ children }) {
   const [mounted, setMounted] = useState(false)
 
   const refreshingRef  = useRef(false)
+  const refreshOfflineRef = useRef(false) // last refresh failed without the server refusing it
   const initDoneRef    = useRef(false)
   const fetchingRef    = useRef(false)   // ✅ prevent concurrent /me calls
 
@@ -102,6 +103,7 @@ export function AuthProvider({ children }) {
   const silentRefresh = useCallback(async () => {
     if (refreshingRef.current) return null
     refreshingRef.current = true
+    refreshOfflineRef.current = false
     try {
       const refreshToken = getLS(REFRESH_KEY)
       if (!refreshToken) return null
@@ -112,6 +114,7 @@ export function AuthProvider({ children }) {
         credentials: 'include',
         body:        JSON.stringify({ refreshToken }),
       })
+      if (res.status >= 500) refreshOfflineRef.current = true
       if (!res.ok) return null
 
       const json = await res.json()
@@ -123,8 +126,10 @@ export function AuthProvider({ children }) {
         return json.data.accessToken
       }
       return null
-    } catch { return null }
-    finally   { refreshingRef.current = false }
+    } catch {
+      refreshOfflineRef.current = true
+      return null
+    } finally { refreshingRef.current = false }
   }, [])
 
   // ── Fetch user from /api/auth/me ─────────────────────────────────────────
@@ -152,11 +157,15 @@ export function AuthProvider({ children }) {
           fetchingRef.current = false
           return fetchUser(true)
         }
+        if (refreshOfflineRef.current) throw new Error('Server unreachable')
         clearAllAuth()
         setUser(null)
         setLoading(false)
         return null
       }
+
+      // A server problem is not a refused login: keep the person signed in.
+      if (res.status >= 500) throw new Error('Server error')
 
       if (!res.ok) {
         clearAllAuth()

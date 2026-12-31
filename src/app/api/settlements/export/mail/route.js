@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { sendEmail } from '@/lib/utils/nodemailer'
 import { getSettlementCsv } from '../route'
@@ -5,6 +6,7 @@ import { getSettlementCsv } from '../route'
 export async function POST(request) {
   try {
     const user = await verifyAuth(request)
+    if (!user) return Response.json({ success: false, error: 'Authentication required' }, { status: 401 })
 
     if (user.role !== 'super_admin') {
       return Response.json({ success: false, error: 'Access denied' }, { status: 403 })
@@ -56,9 +58,6 @@ export async function POST(request) {
     })
   } catch (err) {
     console.error('[Mail Settlements CSV]', err.message)
-    return Response.json(
-      { success: false, error: err.message || 'Failed to send settlement email' },
-      { status: 500 }
-    )
+    return apiError(err, 'Failed to send settlement email')
   }
 }

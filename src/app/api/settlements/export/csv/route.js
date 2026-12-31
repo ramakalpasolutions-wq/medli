@@ -1,4 +1,6 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
+import { getRegionScope, entitiesInScope } from '@/lib/utils/regionScope'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 
 function esc(value) {
@@ -12,6 +14,7 @@ function esc(value) {
 export async function GET(request) {
   try {
     const user = await verifyAuth(request)
+    if (!user) return Response.json({ success: false, error: 'Authentication required' }, { status: 401 })
 
     if (user.role !== 'super_admin' && user.role !== 'regional_manager') {
       return Response.json({ success: false, error: 'Access denied' }, { status: 403 })
@@ -22,13 +25,14 @@ export async function GET(request) {
     const from = searchParams.get('from') || ''
     const to = searchParams.get('to') || ''
 
-    const where = { status }
+    const scope = await getRegionScope(user)
+    const where = { status, ...(scope && entitiesInScope(scope)) }
 
     if (from || to) {
       const createdAt = {}
 
       if (from) {
-        const fromDate = new Date(`${from}T00:00:00.000Z`)
+        const fromDate = new Date(`${from}T00:00:00.000+05:30`)
         if (Number.isNaN(fromDate.getTime())) {
           return Response.json({ success: false, error: 'Invalid from date' }, { status: 400 })
         }
@@ -36,7 +40,7 @@ export async function GET(request) {
       }
 
       if (to) {
-        const toDate = new Date(`${to}T23:59:59.999Z`)
+        const toDate = new Date(`${to}T23:59:59.999+05:30`)
         if (Number.isNaN(toDate.getTime())) {
           return Response.json({ success: false, error: 'Invalid to date' }, { status: 400 })
         }
@@ -99,9 +103,6 @@ export async function GET(request) {
     })
   } catch (err) {
     console.error('[Export Settlements CSV]', err)
-    return Response.json(
-      { success: false, error: 'Failed to export CSV' },
-      { status: 500 }
-    )
+    return apiError(err, 'Failed to export CSV')
   }
 }

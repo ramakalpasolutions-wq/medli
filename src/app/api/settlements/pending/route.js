@@ -1,345 +1,142 @@
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
+import { getRegionScope } from '@/lib/utils/regionScope'
+import { maskSensitive } from '@/lib/utils/encryption'
+import {
+  bookingIdsInOpenSettlements,
+  getPayoutBankAccount,
+} from '@/lib/services/settlement.service'
+import {
+  computePayout,
+  round2,
+  PAYABLE_BOOKING_WHERE,
+  PAYOUT_BOOKING_SELECT,
+} from '@/lib/utils/payout'
 
 export async function OPTIONS() {
   return handleOptions()
 }
 
-const round2 = (n) => Math.round(Number(n || 0) * 100) / 100
-
-async function getPrimaryBankAccount(entityType, entityId, bankAccountId) {
-  if (bankAccountId) {
-    const byId = await prisma.bankAccount.findUnique({
-      where: { id: bankAccountId },
-      select: {
-        id: true,
-        accountHolderName: true,
-        accountNumber: true,
-        ifscCode: true,
-        bankName: true,
-        branchName: true,
-        accountType: true,
-        upiId: true,
-        gstin: true,
-        panNumber: true,
-        isVerified: true,
-        verificationMethod: true,
-        verifiedAt: true,
-      },
-    })
-    if (byId) return byId
+function publicBankAccount(account) {
+  if (!account) return null
+  return {
+    id:                 account.id,
+    accountHolderName:  account.accountHolderName,
+    accountNumber:      maskSensitive(account.accountNumber),
+    ifscCode:           account.ifscCode,
+    bankName:           account.bankName,
+    branchName:         account.branchName,
+    accountType:        account.accountType,
+    upiId:              account.upiId,
+    gstin:              account.gstin,
+    isVerified:         account.isVerified,
+    verificationMethod: account.verificationMethod,
+    verifiedAt:         account.verifiedAt,
   }
+}
 
-  return prisma.bankAccount.findFirst({
-    where: {
-      entityType,
-      entityId,
-      isPrimary: true,
-      isActive: true,
-    },
-    select: {
-      id: true,
-      accountHolderName: true,
-      accountNumber: true,
-      ifscCode: true,
-      bankName: true,
-      branchName: true,
-      accountType: true,
-      upiId: true,
-      gstin: true,
-      panNumber: true,
-      isVerified: true,
-      verificationMethod: true,
-      verifiedAt: true,
-    },
+const ENTITY_SELECT = { id: true, name: true, regionId: true, bankAccountId: true }
+
+/** Every hospital / lab with money waiting, using the settlement formula. */
+async function pendingFor(entityType, where, bookings) {
+  const idField = entityType === 'lab' ? 'labId' : 'hospitalId'
+  const groups = new Map()
+  for (const b of bookings) {
+    if (!b[idField]) continue
+    if (!groups.has(b[idField])) groups.set(b[idField], [])
+    groups.get(b[idField]).push(b)
+  }
+  if (!groups.size) return []
+
+  const entities = await prisma[entityType].findMany({
+    where:  { ...where, id: { in: [...groups.keys()] } },
+    select: ENTITY_SELECT,
   })
-}
 
-function buildHospitalFinancials(bookings) {
-  const grossAmount = round2(bookings.reduce((s, b) => s + (b.totalAmount || 0), 0))
-  const platformFee = round2(bookings.reduce((s, b) => s + (b.platformFee || 0), 0))
-  const gst = round2(bookings.reduce((s, b) => s + (b.gst || 0), 0))
-  const couponAbsorbed = round2(bookings.reduce((s, b) => s + (b.adminCouponDiscount || 0), 0))
-  const refundsDeducted = round2(bookings.reduce((s, b) => s + (b.refundAmount || 0), 0))
-  const netSettlementAmount = round2(
-    Math.max(0, grossAmount - platformFee - gst - couponAbsorbed - refundsDeducted)
+  const rows = await Promise.all(
+    entities.map(async (e) => {
+      const payout = computePayout(groups.get(e.id))
+      if (payout.netSettlementAmount <= 0) return null
+      const bank = await getPayoutBankAccount(entityType, e.id, e.bankAccountId)
+      return {
+        ...e,
+        entityId:    e.id,
+        entityType,
+        bankAccount: publicBankAccount(bank),
+        ...payout,
+      }
+    })
   )
-
-  return {
-    totalBookings: bookings.length,
-    grossAmount,
-    platformFee,
-    gst,
-    couponAbsorbed,
-    refundsDeducted,
-    netSettlementAmount,
-  }
-}
-
-function buildLabFinancials(bookings) {
-  const grossAmount = round2(bookings.reduce((s, b) => s + (b.baseFee || 0), 0))
-  const refundsDeducted = round2(bookings.reduce((s, b) => s + (b.refundAmount || 0), 0))
-  const netSettlementAmount = round2(Math.max(0, grossAmount - refundsDeducted))
-
-  return {
-    totalBookings: bookings.length,
-    grossAmount,
-    platformFee: 0,
-    gst: 0,
-    couponAbsorbed: 0,
-    refundsDeducted,
-    netSettlementAmount,
-  }
+  return rows.filter(Boolean)
 }
 
 export async function GET(request) {
   try {
     const user = await verifyAuth(request)
-    const { searchParams } = new URL(request.url)
-    const regionId = searchParams.get('regionId')
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
 
     const allowedRoles = ['super_admin', 'regional_manager', 'hospital_admin', 'lab_admin']
     if (!allowedRoles.includes(user.role)) {
       return errorResponse('Access denied', 'ACCESS_DENIED', 403)
     }
 
-    if (user.role === 'lab_admin') {
-      const lab = await prisma.lab.findFirst({
-        where: { adminUserId: user.id },
-        select: {
-          id: true,
-          name: true,
-          regionId: true,
-          bankAccountId: true,
-        },
-      })
+    const regionId = new URL(request.url).searchParams.get('regionId')
+    const scope = await getRegionScope(user)
 
-      if (!lab) {
-        return successResponse({
-          total: 0,
-          totalAmount: 0,
-          hospitals: [],
-          labs: [],
-        })
-      }
-
-      const unsettledBookings = await prisma.booking.findMany({
-        where: {
-          labId: lab.id,
-          paymentStatus: 'paid',
-          isSettled: false,
-          status: { in: ['confirmed', 'completed'] },
-        },
-        select: {
-          id: true,
-          bookingId: true,
-          baseFee: true,
-          refundAmount: true,
-          totalAmount: true,
-          createdAt: true,
-        },
-      })
-
-      const fin = buildLabFinancials(unsettledBookings)
-      const bankAccount = await getPrimaryBankAccount('lab', lab.id, lab.bankAccountId)
-
-      return successResponse({
-        total: fin.netSettlementAmount > 0 ? 1 : 0,
-        totalAmount: fin.netSettlementAmount > 0 ? fin.netSettlementAmount : 0,
-        hospitals: [],
-        labs:
-          fin.netSettlementAmount > 0
-            ? [
-                {
-                  id: lab.id,
-                  entityId: lab.id,
-                  entityType: 'lab',
-                  name: lab.name,
-                  regionId: lab.regionId,
-                  bankAccountId: lab.bankAccountId,
-                  bankAccount,
-                  ...fin,
-                },
-              ]
-            : [],
-      })
-    }
-
+    let hospitalWhere = {}
+    let labWhere = {}
     if (user.role === 'hospital_admin') {
-      const hospital = await prisma.hospital.findFirst({
-        where: { adminUserId: user.id },
-        select: {
-          id: true,
-          name: true,
-          regionId: true,
-          bankAccountId: true,
-        },
-      })
-
-      if (!hospital) {
-        return successResponse({
-          total: 0,
-          totalAmount: 0,
-          hospitals: [],
-          labs: [],
-        })
-      }
-
-      const unsettledBookings = await prisma.booking.findMany({
-        where: {
-          hospitalId: hospital.id,
-          paymentStatus: 'paid',
-          isSettled: false,
-          status: { in: ['confirmed', 'completed'] },
-        },
-        select: {
-          id: true,
-          bookingId: true,
-          totalAmount: true,
-          platformFee: true,
-          gst: true,
-          adminCouponDiscount: true,
-          refundAmount: true,
-          createdAt: true,
-        },
-      })
-
-      const fin = buildHospitalFinancials(unsettledBookings)
-      const bankAccount = await getPrimaryBankAccount('hospital', hospital.id, hospital.bankAccountId)
-
-      return successResponse({
-        total: fin.netSettlementAmount > 0 ? 1 : 0,
-        totalAmount: fin.netSettlementAmount > 0 ? fin.netSettlementAmount : 0,
-        hospitals:
-          fin.netSettlementAmount > 0
-            ? [
-                {
-                  id: hospital.id,
-                  entityId: hospital.id,
-                  entityType: 'hospital',
-                  name: hospital.name,
-                  regionId: hospital.regionId,
-                  bankAccountId: hospital.bankAccountId,
-                  bankAccount,
-                  ...fin,
-                },
-              ]
-            : [],
-        labs: [],
-      })
+      hospitalWhere = { adminUserId: user.id }
+      labWhere = null
+    } else if (user.role === 'lab_admin') {
+      hospitalWhere = null
+      labWhere = { adminUserId: user.id }
+    } else if (scope) {
+      const regions = regionId ? scope.regionIds.filter((r) => r === regionId) : scope.regionIds
+      hospitalWhere = labWhere = { regionId: { in: regions } }
+    } else if (regionId) {
+      hospitalWhere = labWhere = { regionId }
     }
 
-    const unsettledBookings = await prisma.booking.findMany({
-      where: {
-        isSettled: false,
-        paymentStatus: 'paid',
-        status: { in: ['confirmed', 'completed'] },
-      },
-      select: {
-        id: true,
-        bookingId: true,
-        hospitalId: true,
-        labId: true,
-        baseFee: true,
-        totalAmount: true,
-        platformFee: true,
-        gst: true,
-        adminCouponDiscount: true,
-        refundAmount: true,
-        createdAt: true,
-      },
-    })
-
-    const hospitalMap = {}
-    const labMap = {}
-
-    for (const b of unsettledBookings) {
-      if (b.hospitalId) {
-        if (!hospitalMap[b.hospitalId]) hospitalMap[b.hospitalId] = []
-        hospitalMap[b.hospitalId].push(b)
-      }
-      if (b.labId) {
-        if (!labMap[b.labId]) labMap[b.labId] = []
-        labMap[b.labId].push(b)
-      }
+    // Admins and regional managers only load their own places' bookings.
+    const bookingWhere = { ...PAYABLE_BOOKING_WHERE }
+    if (user.role === 'hospital_admin' || user.role === 'lab_admin') {
+      const isLab = user.role === 'lab_admin'
+      const own = await prisma[isLab ? 'lab' : 'hospital'].findFirst({
+        where:  { adminUserId: user.id },
+        select: { id: true },
+      })
+      if (!own) return successResponse({ total: 0, totalAmount: 0, hospitals: [], labs: [] })
+      bookingWhere[isLab ? 'labId' : 'hospitalId'] = own.id
+    } else if (scope) {
+      bookingWhere.OR = [
+        { hospitalId: { in: scope.hospitalIds } },
+        { labId: { in: scope.labIds } },
+      ]
     }
 
-    const hospitals = []
-    for (const [hospitalId, bookings] of Object.entries(hospitalMap)) {
-      const hospital = await prisma.hospital.findUnique({
-        where: { id: hospitalId },
-        select: {
-          id: true,
-          name: true,
-          regionId: true,
-          bankAccountId: true,
-        },
-      })
+    const [rows, taken] = await Promise.all([
+      prisma.booking.findMany({ where: bookingWhere, select: PAYOUT_BOOKING_SELECT }),
+      bookingIdsInOpenSettlements(),
+    ])
+    const bookings = rows.filter((b) => !taken.has(b.id))
 
-      if (!hospital) continue
-      if (user.role === 'regional_manager' && regionId && hospital.regionId !== regionId) continue
+    const [hospitals, labs] = await Promise.all([
+      hospitalWhere ? pendingFor('hospital', hospitalWhere, bookings) : [],
+      labWhere ? pendingFor('lab', labWhere, bookings) : [],
+    ])
 
-      const fin = buildHospitalFinancials(bookings)
-      if (fin.netSettlementAmount <= 0) continue
-
-      const bankAccount = await getPrimaryBankAccount('hospital', hospital.id, hospital.bankAccountId)
-
-      hospitals.push({
-        id: hospital.id,
-        entityId: hospital.id,
-        entityType: 'hospital',
-        name: hospital.name,
-        regionId: hospital.regionId,
-        bankAccountId: hospital.bankAccountId,
-        bankAccount,
-        ...fin,
-      })
-    }
-
-    const labs = []
-    for (const [labId, bookings] of Object.entries(labMap)) {
-      const lab = await prisma.lab.findUnique({
-        where: { id: labId },
-        select: {
-          id: true,
-          name: true,
-          regionId: true,
-          bankAccountId: true,
-        },
-      })
-
-      if (!lab) continue
-      if (user.role === 'regional_manager' && regionId && lab.regionId !== regionId) continue
-
-      const fin = buildLabFinancials(bookings)
-      if (fin.netSettlementAmount <= 0) continue
-
-      const bankAccount = await getPrimaryBankAccount('lab', lab.id, lab.bankAccountId)
-
-      labs.push({
-        id: lab.id,
-        entityId: lab.id,
-        entityType: 'lab',
-        name: lab.name,
-        regionId: lab.regionId,
-        bankAccountId: lab.bankAccountId,
-        bankAccount,
-        ...fin,
-      })
-    }
-
-    const allEntities = [...hospitals, ...labs]
-    const totalAmount = round2(allEntities.reduce((s, e) => s + e.netSettlementAmount, 0))
-
+    const all = [...hospitals, ...labs]
     return successResponse({
-      total: allEntities.length,
-      totalAmount,
+      total:       all.length,
+      totalAmount: round2(all.reduce((s, e) => s + e.netSettlementAmount, 0)),
       hospitals,
       labs,
     })
   } catch (err) {
     console.error('Settlements pending error:', err)
-    return errorResponse(err.message || 'Failed to fetch pending settlements', 'SETTLEMENTS_ERROR', 500)
+    return apiError(err, 'Failed to fetch pending settlements')
   }
 }

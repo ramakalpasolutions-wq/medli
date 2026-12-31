@@ -1,6 +1,8 @@
 // src/app/api/uploads/confirm/route.js
+import { apiError } from '@/lib/utils/apiError'
 import { prisma }       from '@/lib/prisma'
 import { verifyAuth }   from '@/lib/middleware/auth.middleware'
+import { labWorkError } from '@/lib/utils/bookingRules'
 import { getPublicUrl } from '@/lib/utils/cloudflare'
 import {
   canManageHospital,
@@ -64,10 +66,13 @@ async function checkConfirmAccess(user, purpose, entityId, key) {
       if (!keyStr.startsWith(`reports/${entityId}/`)) return badKey
       const booking = await prisma.booking.findUnique({
         where:  { id: entityId },
-        select: { id: true, bookingId: true, userId: true, type: true, labId: true },
+        select: { id: true, bookingId: true, userId: true, type: true, labId: true, status: true, paymentStatus: true },
       }).catch(() => null)
       if (!booking) return { ok: false, error: 'Booking not found', code: 'NOT_FOUND', status: 404 }
-      return (await canManageLabBooking(user, booking)) ? { ok: true, booking } : denied
+      if (!(await canManageLabBooking(user, booking))) return denied
+      const blocked = labWorkError(booking)
+      if (blocked) return { ok: false, error: blocked, code: 'INVALID_STATUS', status: 409 }
+      return { ok: true, booking }
     }
 
     default:
@@ -234,6 +239,6 @@ export async function POST(request) {
     return successResponse({ key, publicUrl, purpose }, 'Upload confirmed')
   } catch (err) {
     console.error('[Upload Confirm]', err)
-    return errorResponse(err.message || 'Failed to confirm upload', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to confirm upload')
   }
 }

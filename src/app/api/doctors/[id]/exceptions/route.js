@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import { cache } from '@/lib/cache'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
@@ -12,6 +13,7 @@ export async function POST(request, { params }) {
   try {
     const { id } = await params
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     checkRole(user, 'super_admin', 'hospital_admin', 'doctor')
 
     const doctor = await prisma.doctor.findUnique({ where: { id } })
@@ -38,11 +40,12 @@ export async function POST(request, { params }) {
     }
 
     const exceptionDate = new Date(date)
-    const now = new Date()
-    now.setHours(0, 0, 0, 0)
-
-    if (exceptionDate < now) {
-      return errorResponse('Exception date must be in the future', 'VALIDATION_ERROR', 400)
+    if (Number.isNaN(exceptionDate.getTime())) {
+      return errorResponse('Date is not valid', 'VALIDATION_ERROR', 400)
+    }
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+    if (exceptionDate.toISOString().split('T')[0] < today) {
+      return errorResponse('Leave cannot be added for a past date', 'VALIDATION_ERROR', 400)
     }
 
     const exceptions = [
@@ -66,9 +69,6 @@ export async function POST(request, { params }) {
     return successResponse(updated, 'Exception added')
   } catch (err) {
     console.error('[Doctor Exception POST]', err.message)
-    if (err.message.includes('Access denied') || err.message.includes('token')) {
-      return errorResponse(err.message, 'AUTH_ERROR', 403)
-    }
-    return errorResponse('Failed to add exception', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to add exception')
   }
 }

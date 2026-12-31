@@ -1,4 +1,5 @@
 
+import { apiError } from '@/lib/utils/apiError'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
@@ -297,9 +298,6 @@ export async function POST(request) {
       error
     )
 
-    return fail(
-      'Could not calculate booking price. Please try again.',
-      500
-    )
+    return apiError(error, 'Could not calculate booking price. Please try again.')
   }
 }

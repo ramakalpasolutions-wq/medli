@@ -1,3 +1,4 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import { cache } from '@/lib/cache'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
@@ -250,6 +251,6 @@ export async function GET(request, { params }) {
     return successResponse(result)
   } catch (err) {
     console.error('[Doctor Slots]', err.message)
-    return errorResponse('Failed to fetch slots', 'SERVER_ERROR', 500)
+    return apiError(err, 'Failed to fetch slots')
   }
 }

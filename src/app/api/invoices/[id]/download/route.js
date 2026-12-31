@@ -1,4 +1,6 @@
+import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
+import { canViewEntityRecord } from '@/lib/utils/entityAccess'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import { generateInvoicePDF } from '@/lib/services/pdf.service'
 import { errorResponse, handleOptions } from '@/lib/utils/apiResponse'
@@ -10,12 +12,13 @@ export function OPTIONS() {
 export async function GET(request, { params }) {
   try {
     const user = await verifyAuth(request)
+    if (!user) return errorResponse('Authentication required', 'AUTH_ERROR', 401)
     const { id } = await params
 
     const invoice = await prisma.invoice.findUnique({ where: { id } })
     if (!invoice) return errorResponse('Invoice not found', 404)
 
-    if (user.role === 'user' && invoice.userId !== user.userId) {
+    if (invoice.userId !== user.id && !(await canViewEntityRecord(user, invoice))) {
       return errorResponse('Access denied', 403)
     }
 
@@ -65,6 +68,6 @@ export async function GET(request, { params }) {
     })
   } catch (err) {
     console.error('[Invoice Download]', err)
-    return errorResponse('Failed to generate PDF', 500)
+    return apiError(err, 'Failed to generate PDF')
   }
 }

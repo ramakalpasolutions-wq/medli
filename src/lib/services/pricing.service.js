@@ -1,6 +1,7 @@
 
 import { prisma } from '@/lib/prisma'
 import { validateCoupon } from './coupon.service'
+import { getSetting } from '@/lib/utils/platformSettings'
 
 // ============================================================
 // MONEY HELPER
@@ -290,10 +291,10 @@ export async function calculateBookingPrice({
   // 6. CALCULATE GST
   // ----------------------------------------------------------
 
-  // Preserve MEDLI's existing pricing rule:
-  // GST is 18% of the platform fee only.
+  // GST is charged on the platform fee only, at the rate from
+  // Super Admin → Settings (18% until changed).
 
-  const gstPercent = 18
+  const { gstRate: gstPercent } = await getSetting('gst_config')
 
   const gst = round2(
     platformFee * (gstPercent / 100)

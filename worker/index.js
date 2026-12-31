@@ -94,6 +94,96 @@ async function logNotification(
   }
 }
 
+/*
+ * Push a booking confirmation / cancellation to the staff who own it:
+ *   hospital / online -> Hospital.adminUserId + Doctor.userId
+ *   lab               -> Lab.adminUserId
+ */
+async function sendStaffBookingPush(prisma, sendPushToTokens, job) {
+  const { bookingId } = job.data
+  if (!bookingId) return
+
+  const booking = await prisma.booking.findUnique({
+    where: { id: bookingId },
+    select: {
+      id: true,
+      bookingId: true,
+      type: true,
+      patientName: true,
+      startTime: true,
+      hospitalId: true,
+      doctorId: true,
+      labId: true,
+    },
+  })
+  if (!booking) return
+
+  const recipientIds = new Set()
+
+  if (booking.type === 'lab' && booking.labId) {
+    const lab = await prisma.lab.findUnique({
+      where: { id: booking.labId },
+      select: { adminUserId: true },
+    })
+    if (lab?.adminUserId) recipientIds.add(lab.adminUserId)
+  }
+
+  if (booking.type !== 'lab') {
+    if (booking.hospitalId) {
+      const hospital = await prisma.hospital.findUnique({
+        where: { id: booking.hospitalId },
+        select: { adminUserId: true },
+      })
+      if (hospital?.adminUserId) recipientIds.add(hospital.adminUserId)
+    }
+    if (booking.doctorId) {
+      const doctor = await prisma.doctor.findUnique({
+        where: { id: booking.doctorId },
+        select: { userId: true },
+      })
+      if (doctor?.userId) recipientIds.add(doctor.userId)
+    }
+  }
+
+  if (recipientIds.size === 0) return
+
+  const confirmed = job.name === 'staff_booking_confirmed'
+  const type = confirmed ? 'booking_confirmed' : 'booking_cancelled'
+  const who = booking.patientName || 'A patient'
+  const when = formatIst(booking.startTime)
+  const title = confirmed ? 'New booking confirmed' : 'Booking cancelled'
+  const body = `${who} · ${booking.bookingId}${when ? ` · ${when}` : ''}`
+  const data = { bookingId: booking.id, bookingRef: booking.bookingId, type }
+
+  for (const userId of recipientIds) {
+    const u = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { devices: true },
+    })
+    const tokens = (u?.devices || []).map((d) => d.token).filter(Boolean)
+    if (tokens.length === 0) continue
+
+    try {
+      await sendPushToTokens({ tokens, title, body, data })
+      await logNotification(prisma, {
+        userId,
+        channel: 'push',
+        template: job.name,
+        status: 'sent',
+      })
+    } catch (err) {
+      // One staff member's failure must not block the others.
+      await logNotification(prisma, {
+        userId,
+        channel: 'push',
+        template: job.name,
+        status: 'failed',
+        providerResponse: { error: err.message },
+      })
+    }
+  }
+}
+
 async function startWorkers() {
   const modules = await loadModules()
 
@@ -297,6 +387,14 @@ async function startWorkers() {
   const pushWorker = new Worker(
     'push',
     async (job) => {
+      if (
+        job.name === 'staff_booking_confirmed' ||
+        job.name === 'staff_booking_cancelled'
+      ) {
+        await sendStaffBookingPush(prisma, sendPushToTokens, job)
+        return
+      }
+
       const { userId, tokens: directTokens, topic, title, body, data } = job.data
 
       if (topic) {
