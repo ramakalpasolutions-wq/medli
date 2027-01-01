@@ -334,7 +334,7 @@ function InfoRow({ label, value, mono, color }) {
 
       <span style={{ fontSize: 12, color: '#94a3b8' }}>{label}</span>
 
-      <span style={{ fontSize: 12, fontWeight: 600, color: color || '#334155', fontFamily: mono ? 'monospace' : undefined, textAlign: 'right' }}>
+      <span style={{ fontSize: 12, fontWeight: 600, color: color || '#334155', fontFamily: mono ? 'monospace' : undefined, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>
 
         {value}
 
@@ -773,6 +773,15 @@ export default function BookingDetailPage() {
   const { data: booking, isLoading, mutate } = useSWR(`/api/bookings/${id}`, fetcher)
 
 
+
+  // No video link yet: ask for it, and keep asking until it is there.
+  const needsLink = booking?.type === 'online' && booking.status === 'confirmed' && !booking.meetLink
+  useSWR(needsLink ? `/api/bookings/${id}/meet-link` : null, fetcher, {
+    refreshInterval: 45000,
+    shouldRetryOnError: true,
+    errorRetryInterval: 45000,
+    onSuccess: (link) => link?.meetLink && mutate(),
+  })
 
   const { data: refundsData } = useSWR(
 
@@ -1716,7 +1725,9 @@ export default function BookingDetailPage() {
 
                     ? `Link available 15 min before — ${Math.floor(diffMins - 15)} min remaining`
 
-                    : 'Waiting for consultation window'}
+                    : needsLink
+                      ? 'Your video link is being prepared'
+                      : 'Waiting for consultation window'}
 
                 </p>
 

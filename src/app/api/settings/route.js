@@ -23,7 +23,7 @@ export async function GET(request) {
     const category = searchParams.get('category')
     const key      = searchParams.get('key')
     const isSuper  = user.role === 'super_admin'
-    const readable = (k) => isSuper || PUBLIC_SETTING_KEYS.includes(k)
+    const readable = (k) => k !== 'google_meet' && (isSuper || PUBLIC_SETTING_KEYS.includes(k))
 
     // Values are merged over the defaults, so the screen always shows the
     // numbers that are really in force.
@@ -64,6 +64,8 @@ export async function PUT(request) {
     if (!key || value === undefined) {
       return errorResponse('key and value are required', 'VALIDATION_ERROR', 400)
     }
+
+    if (key === 'google_meet') return errorResponse('Use Super Admin → Google Meet', 'FORBIDDEN', 403)
 
     const invalid = validateSetting(key, value)
     if (invalid) return errorResponse(invalid, 'VALIDATION_ERROR', 400)

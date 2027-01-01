@@ -279,7 +279,7 @@ function AppRow({ b, mounted, now, onComplete, onNoShow }) {
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', flexShrink: 0 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
           {mounted && showJoin && <JoinBtn meetLink={b.meetLink} />}
 
           {b.status === 'confirmed' && (

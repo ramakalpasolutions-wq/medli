@@ -21,8 +21,7 @@ async function loadModules() {
     labReportReady,
   } = await import('../src/lib/utils/emailTemplates.js')
   const { sendPushToTokens, sendPushToTopic } = await import('../src/lib/utils/firebase.js')
-  const { meetLinkTemplate } = await import('../src/lib/emailTemplates.js')
-  const { createConsultationEvent } = await import('../src/lib/services/meet.service.js')
+  const { ensureMeetLink } = await import('../src/lib/services/meet-link.service.js')
   const { processRefund } = await import('../src/lib/services/refund.service.js')
   const { processSettlement } = await import('../src/lib/services/settlement.service.js')
   const { sendDueReminders } = await import('../src/lib/services/reminder.service.js')
@@ -50,12 +49,11 @@ async function loadModules() {
     },
     sendPushToTokens,
     sendPushToTopic,
-    createConsultationEvent,
+    ensureMeetLink,
     processRefund,
     processSettlement,
     prisma,
     whatsappWorker,
-    meetLinkTemplate,
     sendDueReminders,
   }
 }
@@ -197,11 +195,10 @@ async function startWorkers() {
     templates,
     sendPushToTokens,
     sendPushToTopic,
-    createConsultationEvent,
+    ensureMeetLink,
     processRefund,
     processSettlement,
     prisma,
-    meetLinkTemplate,
     sendDueReminders,
   } = modules
 
@@ -458,84 +455,9 @@ async function startWorkers() {
   const meetWorker = new Worker(
     'meet',
     async (job) => {
-      const { bookingId } = job.data
-
-      // Always read the booking fresh: it may have been rescheduled,
-      // cancelled or already given a link since the job was queued.
-      const booking = await prisma.booking.findUnique({
-        where: { id: bookingId },
-        select: {
-          id: true, bookingId: true, type: true, status: true, userId: true,
-          doctorId: true, hospitalId: true, startTime: true, endTime: true,
-          timezone: true, meetLink: true, totalAmount: true,
-        },
-      })
-
-      if (!booking || booking.type !== 'online') return { skipped: 'not an online booking' }
-      if (booking.status !== 'confirmed') return { skipped: `booking is ${booking.status}` }
-      if (booking.meetLink) return { skipped: 'already has a meet link' }
-
-      const [doctor, patient, hospital] = await Promise.all([
-        prisma.doctor.findUnique({ where: { id: booking.doctorId }, select: { name: true, userId: true } }),
-        prisma.user.findUnique({ where: { id: booking.userId }, select: { name: true, email: true } }),
-        booking.hospitalId
-          ? prisma.hospital.findUnique({ where: { id: booking.hospitalId }, select: { name: true } })
-          : null,
-      ])
-
-      let doctorEmail = null
-      if (doctor?.userId) {
-        const doctorUser = await prisma.user.findUnique({ where: { id: doctor.userId }, select: { email: true } })
-        doctorEmail = doctorUser?.email || null
-      }
-      doctorEmail = doctorEmail || process.env.DEFAULT_DOCTOR_EMAIL || null
-
-      const endTime = booking.endTime || new Date(new Date(booking.startTime).getTime() + 15 * 60 * 1000)
-
-      // Throws on failure, so BullMQ retries (3 attempts, backoff).
-      const { meetLink, calendarEventId } = await createConsultationEvent({
-        bookingId: booking.bookingId,
-        doctorEmail,
-        patientEmail: patient?.email || null,
-        patientName: patient?.name || 'Patient',
-        doctorName: doctor?.name || 'Doctor',
-        startTime: booking.startTime,
-        endTime,
-        timezone: booking.timezone,
-      })
-
-      await prisma.booking.update({
-        where: { id: booking.id },
-        data: { meetLink, calendarEventId },
-      })
-
-      console.log(`[Meet Worker] Meet link created for booking ${booking.bookingId}`)
-
-      // Send the link. The Join button in the app works regardless.
-      if (patient?.email) {
-        try {
-          const appUrl = (process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/$/, '')
-          const mail = meetLinkTemplate({
-            patientName: patient.name || 'there',
-            bookingId: booking.bookingId,
-            doctorName: doctor?.name || '',
-            hospitalName: hospital?.name || '',
-            startTime: formatIst(booking.startTime),
-            meetLink,
-            totalAmount: booking.totalAmount,
-            bookingUrl: appUrl ? `${appUrl}/user/bookings/${booking.id}` : '',
-          })
-          await sendEmail({ to: patient.email, subject: mail.subject, html: mail.html, text: mail.text })
-          await logNotification(prisma, {
-            userId: booking.userId, channel: 'email', template: 'meet_link',
-            variables: { bookingId: booking.bookingId }, status: 'sent',
-          })
-        } catch (err) {
-          console.error('[Meet Worker] Meet link email failed:', err.message)
-        }
-      }
-
-      return { meetLink }
+      // Reads the booking fresh, and throws on failure so BullMQ tries again.
+      const meetLink = await ensureMeetLink(job.data.bookingId)
+      return meetLink ? { meetLink } : { skipped: 'this booking needs no link' }
     },
     { connection, concurrency: 5 }
   )

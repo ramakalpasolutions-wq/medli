@@ -2,8 +2,7 @@
 // End-to-end test of the online consultation flow, against the TEST env.
 //
 //   npm run dev:test        (terminal 1)
-//   npm run worker:test     (terminal 2)
-//   npm run test:online     (terminal 3)
+//   npm run test:online     (terminal 2)
 //
 // Cashfree is simulated: the payment record is written directly and a
 // correctly signed webhook is sent, exactly as Cashfree would. Run only
@@ -24,7 +23,6 @@ const BASE = `http://localhost:${process.env.APP_PORT || 3100}`
 const OTP = '123456' // MSG91_BYPASS in .env.test
 const prisma = new PrismaClient()
 const redis = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: null })
-const meetQueue = new Queue('meet', { connection: redis })
 const emailQueue = new Queue('email', { connection: redis })
 
 let passed = 0
@@ -112,24 +110,6 @@ const book = (token, doctorId, startTime) =>
 
 const bookingFrom = (r) => r.json?.data?.booking || r.json?.data
 
-async function waitForJob(queue, jobId, ms = 25000) {
-  const end = Date.now() + ms
-  while (Date.now() < end) {
-    const job = await queue.getJob(jobId)
-    if (job) {
-      const state = await job.getState()
-      if (state === 'completed' || (state === 'failed' && job.attemptsMade >= (job.opts.attempts || 1))) return { job, state }
-      if (state === 'failed' || state === 'delayed') {
-        // Retries back off; one failed attempt is enough to read the reason.
-        if (job.failedReason) return { job, state }
-      }
-    }
-    await sleep(500)
-  }
-  const job = await queue.getJob(jobId)
-  return { job, state: job ? await job.getState() : 'missing' }
-}
-
 // ─────────────────────────────────────────────────────────────────────────
 async function main() {
   console.log(`Testing ${BASE} (db: ${/\/([^/?]+)\?/.exec(process.env.DATABASE_URL)[1]})\n`)
@@ -214,16 +194,15 @@ async function main() {
   const emailJob = await emailQueue.getJob(`booking-confirmed-email-${dbA.bookingId}`)
   check('confirmation email queued by webhook', Boolean(emailJob))
 
-  const meetJob = await meetQueue.getJob(`meet-${dbA.id}`)
-  check('Meet link job queued on confirmation', Boolean(meetJob))
-  const { job, state } = await waitForJob(meetQueue, `meet-${dbA.id}`)
-  const dbA3 = await prisma.booking.findUnique({ where: { id: bookingA.id } })
-  if (dbA3.meetLink) {
-    check('worker created a Meet link', /^https:\/\/meet\.google\.com\//.test(dbA3.meetLink), dbA3.meetLink)
-  } else {
-    check('worker picked up the Meet job', ['failed', 'delayed', 'completed'].includes(state), `state=${state}`)
-    info(`no link yet — worker said: ${job?.failedReason || job?.returnvalue?.skipped || '(nothing)'}`)
+  // The app makes the link right after the payment; it needs Google connected.
+  let dbA3 = null
+  for (let i = 0; i < 20 && !dbA3?.meetLink; i++) {
+    dbA3 = await prisma.booking.findUnique({ where: { id: bookingA.id } })
+    if (!dbA3.meetLink) await sleep(500)
   }
+  const connected = await prisma.platformSetting.findUnique({ where: { key: 'google_meet' } })
+  if (connected) check('Meet link created after payment', /^https:\/\/meet\.google\.com\//.test(dbA3.meetLink || ''), dbA3.meetLink)
+  else info('Google is not connected in the test database, so no link is expected')
 
   const linkPatient = await api('GET', `/api/bookings/${dbA.id}/meet-link`, { token: patient1.token })
   check('patient can request the Meet link', dbA3.meetLink ? linkPatient.status === 200 : linkPatient.status === 404, `${linkPatient.status} ${linkPatient.json?.error || ''}`)
@@ -282,7 +261,6 @@ main()
     failed++
   })
   .finally(async () => {
-    await meetQueue.close()
     await emailQueue.close()
     await redis.quit()
     await prisma.$disconnect()

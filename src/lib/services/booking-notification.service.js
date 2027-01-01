@@ -1,6 +1,8 @@
 // src/lib/services/booking-notification.service.js
 
+import { after } from 'next/server'
 import { whatsappQueue, meetQueue } from '@/lib/queues/setup'
+import { ensureMeetLink } from './meet-link.service'
 
 export async function queueBookingConfirmedWhatsapp(
   bookingId
@@ -97,27 +99,28 @@ export async function queueBookingConfirmedWhatsapp(
 }
 
 /**
- * Create the Google Meet link for a confirmed online consultation.
- * The worker re-reads the booking, so this is safe to call from every
- * confirmation path (webhook, /verify, /status); the fixed jobId stops
- * duplicates. Never throws: queue trouble must not fail a payment.
+ * Make the Google Meet link of a confirmed video visit, right after the answer
+ * is sent, so nobody waits for Google. If Google fails, the worker tries again,
+ * and so does opening the booking. Never throws: it must not fail a payment.
  */
 export async function queueMeetLinkForBooking(booking) {
-  if (!booking?.id || booking.type !== 'online' || booking.meetLink) {
-    return null
+  if (!booking?.id || booking.type !== 'online' || booking.meetLink) return
+
+  const id = String(booking.id)
+  const create = async () => {
+    try {
+      await ensureMeetLink(id)
+    } catch (error) {
+      console.error('[Meet] Link not created yet:', booking.bookingId || id, error?.message)
+      await meetQueue
+        .add('create_meet_link', { bookingId: id }, { jobId: `meet-${id}-${Date.now()}` })
+        .catch((queueError) => console.error('[Meet Queue]', queueError?.message))
+    }
   }
 
   try {
-    return await meetQueue.add(
-      'create_meet_link',
-      { bookingId: String(booking.id) },
-      { jobId: `meet-${booking.id}` }
-    )
-  } catch (error) {
-    console.error('[Meet Queue] Failed to queue meet link:', {
-      bookingId: booking.id,
-      error: error?.message,
-    })
-    return null
+    after(create)
+  } catch {
+    await create() // not inside a request
   }
 }
