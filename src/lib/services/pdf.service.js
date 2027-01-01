@@ -218,7 +218,7 @@ export async function generateInvoicePDF(data) {
       const infoItems = [
         { label: 'Type', value: (data.bookingType || data.type || 'consultation').toUpperCase() },
         { label: 'Date', value: formatDate(data.createdAt) },
-        { label: 'Payment', value: '1PAY GATEWAY' },
+        { label: 'Payment', value: 'CASHFREE' },
         { label: 'Status', value: 'PAID' },
       ]
 
@@ -408,7 +408,7 @@ export async function generateInvoicePDF(data) {
       }
 
       // ════════════════════════════════════════════════════════════════════════
-      // PAYMENT REFERENCE — 1Pay fields
+      // PAYMENT REFERENCE
       // ════════════════════════════════════════════════════════════════════════
       const pgRef = data.onePayPgRefId || data.onePayTxnId
 
@@ -421,7 +421,7 @@ export async function generateInvoicePDF(data) {
           .font('Helvetica-Bold')
           .fontSize(7)
           .fillColor(COLORS.dark)
-          .text('1Pay Payment Gateway', MARGIN + 100, y + 6)
+          .text('Cashfree Payments', MARGIN + 100, y + 6)
 
         doc.font('Helvetica').fontSize(7).fillColor(COLORS.muted).text('Reference:', MARGIN + 12, y + 16)
         doc.font('Helvetica-Bold').fontSize(7).fillColor(COLORS.dark).text(pgRef, MARGIN + 60, y + 16)

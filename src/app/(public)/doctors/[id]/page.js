@@ -1,5 +1,6 @@
 'use client'
 
+import { istDate } from '@/lib/utils/slotRules'
 import { use, useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import useSWR from 'swr'
@@ -87,8 +88,8 @@ function ConsultTypeBtn({ label, icon, fee, active, onClick }) {
 
 function DateBtn({ date, active, onClick }) {
   const [h, setH] = useState(false)
-  const today = new Date().toISOString().split('T')[0]
-  const ds = date.toISOString().split('T')[0]
+  const today = istDate()
+  const ds = istDate(date)
   const isToday = ds === today
 
   return (
@@ -318,7 +319,7 @@ export default function DoctorPage({ params }) {
   const { id } = use(params)
   const router = useRouter()
   const [consultType, setConsultType] = useState('offline')
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0])
+  const [selectedDate, setSelectedDate] = useState(istDate())
   const [selectedSlot, setSelectedSlot] = useState(null)
   const dates = generateDates()
 
@@ -453,7 +454,7 @@ export default function DoctorPage({ params }) {
               <DateBtn
                 key={d.toISOString()}
                 date={d}
-                active={d.toISOString().split('T')[0] === selectedDate}
+                active={istDate(d) === selectedDate}
                 onClick={(ds) => {
                   setSelectedDate(ds)
                   setSelectedSlot(null)

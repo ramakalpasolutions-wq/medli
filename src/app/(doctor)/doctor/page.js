@@ -12,7 +12,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useToast } from '@/context/ToastContext'
 import { Calendar, Users, Video, Clock, CheckCircle, XCircle } from 'lucide-react'
 
-const fetcher = (url) => fetch(url, { credentials: 'include' }).then((r) => r.json()).then((j) => j.data)
+const fetcher = (url) => fetch(url, { credentials: 'include' }).then((r) => r.json()).then((j) => (j.data ?? j))
 
 export default function DoctorDashboard() {
   const { user } = useAuth()

@@ -250,7 +250,7 @@ export default function BookingPendingPage({ params }) {
           </h1>
 
           <p style={{ fontSize: 13, color: '#64748b', marginBottom: 6 }}>
-            Your payment is being processed by 1Pay.
+            Your payment is being confirmed by Cashfree.
           </p>
 
           <p style={{ fontSize: 12, color: '#94a3b8', marginBottom: 24 }}>

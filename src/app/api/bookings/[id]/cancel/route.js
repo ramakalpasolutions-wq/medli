@@ -15,6 +15,7 @@ import {
 } from '@/lib/utils/apiResponse'
 import { OPEN_SETTLEMENT_STATUSES } from '@/lib/utils/payout'
 import { notifyStaffBookingCancelled } from '@/lib/services/notification.service'
+import { releaseCouponUsage } from '@/lib/services/coupon.service'
 
 export function OPTIONS() {
   return handleOptions()
@@ -130,6 +131,9 @@ export async function POST(request, { params }) {
       const date = new Date(booking.startTime).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
       await cache.del(`slots:${booking.doctorId}:${date}`)
     }
+
+    // The coupon can be used again if nothing was paid, or the patient isn't the one who cancelled.
+    if (!wasPaid || byStaff) await releaseCouponUsage(booking.id)
 
     const refundEligible = refundAmount > 0
 

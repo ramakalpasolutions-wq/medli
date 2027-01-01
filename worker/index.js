@@ -1,4 +1,4 @@
-const { Worker } = require('bullmq')
+const { Queue, Worker } = require('bullmq')
 const http = require('http')
 const Redis = require('ioredis')
 const path = require('path')
@@ -15,6 +15,7 @@ async function loadModules() {
     bookingConfirmed,
     bookingCancelled,
     bookingRescheduled,
+    bookingReminder,
     refundProcessed,
     settlementDone,
     labReportReady,
@@ -24,6 +25,7 @@ async function loadModules() {
   const { createConsultationEvent } = await import('../src/lib/services/meet.service.js')
   const { processRefund } = await import('../src/lib/services/refund.service.js')
   const { processSettlement } = await import('../src/lib/services/settlement.service.js')
+  const { sendDueReminders } = await import('../src/lib/services/reminder.service.js')
   const prismaModule = await import('../src/lib/prisma.js')
 
   const prisma = prismaModule.prisma || prismaModule.default
@@ -41,6 +43,7 @@ async function loadModules() {
       bookingConfirmed,
       bookingCancelled,
       bookingRescheduled,
+      bookingReminder,
       refundProcessed,
       settlementDone,
       labReportReady,
@@ -53,6 +56,7 @@ async function loadModules() {
     prisma,
     whatsappWorker,
     meetLinkTemplate,
+    sendDueReminders,
   }
 }
 
@@ -198,6 +202,7 @@ async function startWorkers() {
     processSettlement,
     prisma,
     meetLinkTemplate,
+    sendDueReminders,
   } = modules
 
   const smsWorker = new Worker(
@@ -234,6 +239,7 @@ async function startWorkers() {
         booking_confirmed:   { env: 'MSG91_TEMPLATE_ID_BOOKING',             vars: { bookingId } },
         booking_cancelled:   { env: 'MSG91_TEMPLATE_ID_BOOKING_CANCELLED',   vars: { bookingId, refundAmount: d.refundAmount ?? 0 } },
         booking_rescheduled: { env: 'MSG91_TEMPLATE_ID_BOOKING_RESCHEDULED', vars: { bookingId, newStartTime: formatIst(d.newStartTime) } },
+        booking_reminder:    { env: 'MSG91_TEMPLATE_ID_REMINDER',            vars: { bookingId, startTime: formatIst(d.startTime) } },
         refund_processed:    { env: 'MSG91_TEMPLATE_ID_REFUND',              vars: { bookingId, refundNumber: d.refundNumber, refundAmount: d.refundAmount } },
         lab_report_ready:    { env: 'MSG91_TEMPLATE_ID_LAB_REPORT',          vars: { bookingId, labName: d.labName } },
       }
@@ -328,6 +334,19 @@ async function startWorkers() {
             bookingId,
             refundAmount,
             refundPercent: job.data.refundPercent,
+          })
+        } else if (job.name === 'booking_reminder') {
+          emailData = templates.bookingReminder({
+            name: u.name,
+            bookingId,
+            type: job.data.type,
+            startTime: job.data.startTime,
+          })
+        } else if (job.name === 'booking_rescheduled') {
+          emailData = templates.bookingRescheduled({
+            name: u.name,
+            bookingId,
+            newStartTime: job.data.newStartTime,
           })
         } else if (job.name === 'refund_processed') {
           emailData = templates.refundProcessed({
@@ -596,6 +615,30 @@ async function startWorkers() {
       console.error(`[${name}] Worker error:`, err.message)
     })
   })
+
+  // ── Appointment reminders ────────────────────────────────────────────
+  const reminderJobs = { removeOnComplete: 1000, removeOnFail: 1000, attempts: 3, backoff: { type: 'exponential', delay: 30000 } }
+  const reminderQueues = ['sms', 'email', 'push'].map((name) => [name, new Queue(name, { connection })])
+
+  const remind = async () => {
+    try {
+      const sent = await sendDueReminders(async (b) => {
+        const when = new Date(b.startTime).getTime()
+        const data = { userId: b.userId, bookingId: b.bookingId, type: b.type, startTime: b.startTime }
+        for (const [name, queue] of reminderQueues) {
+          const extra = name === 'push'
+            ? { title: 'Appointment reminder', body: `${b.bookingId} · ${formatIst(b.startTime)}`, data: { bookingId: b.id, type: 'booking_reminder' } }
+            : {}
+          await queue.add('booking_reminder', { ...data, ...extra }, { ...reminderJobs, jobId: `reminder-${name}-${b.id}-${when}` })
+        }
+      })
+      if (sent) console.log(`[Reminder] ${sent} sent`)
+    } catch (err) {
+      console.error('[Reminder] check failed:', err.message)
+    }
+  }
+  remind()
+  setInterval(remind, 5 * 60 * 1000)
 
   const server = http.createServer((req, res) => {
     if (req.url === '/health' && req.method === 'GET') {

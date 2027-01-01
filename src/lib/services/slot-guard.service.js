@@ -8,7 +8,10 @@
 // instead of being confirmed on top of someone else.
 
 import { prisma } from '../prisma.js'
+import { withLock } from '../lock.js'
 import { processRefund } from './refund.service.js'
+import { issueBookingInvoice } from './invoice.service.js'
+import { keepCouponUsage } from './coupon.service.js'
 
 export const SLOT_HOLD_MS = 15 * 60 * 1000
 
@@ -30,17 +33,24 @@ export async function findSlotConflict(booking, { includeHolds = false } = {}) {
     ? new Date(booking.endTime)
     : new Date(start.getTime() + 60 * 1000)
 
+  // Paid for, but the payment call hasn't finished confirming it yet.
+  const claimed = {
+    status:        { in: ['created', 'pending_payment'] },
+    slotClaimedAt: { gte: new Date(0) },
+  }
+
   const statusFilter = includeHolds
     ? {
         OR: [
           { status: { in: ['confirmed', 'completed'] } },
+          claimed,
           {
             status:    { in: ['created', 'pending_payment'] },
             createdAt: { gte: new Date(Date.now() - SLOT_HOLD_MS) },
           },
         ],
       }
-    : { status: { in: ['confirmed', 'completed'] } }
+    : { OR: [{ status: { in: ['confirmed', 'completed'] } }, claimed] }
 
   return prisma.booking.findFirst({
     where: {
@@ -62,6 +72,22 @@ export async function findSlotConflict(booking, { includeHolds = false } = {}) {
 export async function guardSlotBeforeConfirm(booking) {
   if (!booking) return { ok: true }
 
+  // One payment at a time per doctor: when two people pay for the same slot
+  // together, the first claims it and the second is refunded.
+  const key = booking.doctorId ? `doctor:${booking.doctorId}` : `booking:${booking.id}`
+  return withLock(key, async () => {
+    const fresh = await prisma.booking.findUnique({ where: { id: booking.id } })
+    const result = await claimSlot(fresh || booking)
+    if (result.ok && fresh) {
+      await issueBookingInvoice(fresh)
+      await keepCouponUsage(fresh)
+    }
+    return result
+  })
+}
+
+async function claimSlot(booking) {
+
   // Already confirmed by an earlier call — nothing to re-check.
   if (['confirmed', 'completed'].includes(booking.status)) {
     return { ok: true }
@@ -82,7 +108,13 @@ export async function guardSlotBeforeConfirm(booking) {
     }
   }
 
-  if (!reason) return { ok: true }
+  if (!reason) {
+    await prisma.booking.update({
+      where: { id: booking.id },
+      data:  { slotClaimedAt: new Date() },
+    })
+    return { ok: true }
+  }
 
   // Already refunded on an earlier webhook/verify call: leave it alone.
   if (['refunded', 'partial_refund'].includes(booking.paymentStatus)) {

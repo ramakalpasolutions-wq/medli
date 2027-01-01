@@ -1,5 +1,6 @@
 'use client'
 
+import { istDate } from '@/lib/utils/slotRules'
 import { useState, useEffect } from 'react'
 import useSWR from 'swr'
 import { useRouter } from 'next/navigation'
@@ -54,7 +55,7 @@ const fetcher = async (url) => {
   const r = await fetch(url, { credentials: 'include' })
   const j = await r.json()
   if (!r.ok || j.success === false) throw new Error(j.error || 'Failed to load')
-  return j.data
+  return (j.data ?? j)
 }
 
 const KF = `
@@ -507,7 +508,7 @@ export default function LabAdminDashboard() {
     return () => clearInterval(t)
   }, [])
 
-  const todayStr = mounted ? new Date().toISOString().split('T')[0] : ''
+  const todayStr = mounted ? istDate() : ''
 
   const { data: labData } = useSWR('/api/labs?adminOnly=true', fetcher)
   const lab = labData?.labs?.[0]

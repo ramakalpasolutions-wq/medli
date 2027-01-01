@@ -27,8 +27,9 @@ export function middleware(request) {
   // ── Get token from cookies ───────────────────────────────────────────
   const token = request.cookies.get('accessToken')?.value
 
+  // "/doctor" is the doctor's own area; "/doctors" is the public list.
   // ── Unauthenticated user trying to access protected route ────────────
-  const isProtected = PROTECTED_PREFIXES.some((p) => pathname.startsWith(p))
+  const isProtected = PROTECTED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`))
   if (isProtected && !token) {
     const url = request.nextUrl.clone()
     url.pathname = '/auth/login'

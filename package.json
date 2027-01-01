@@ -20,7 +20,8 @@
     "worker:test": "node scripts/with-test-env.mjs node worker/index.js",
     "db:test:push": "node scripts/with-test-env.mjs npx prisma db push --skip-generate",
     "db:test:seed": "node scripts/with-test-env.mjs node prisma/seed.js",
-    "test:online": "node scripts/with-test-env.mjs node scripts/test-online-flow.mjs"
+    "test:online": "node scripts/with-test-env.mjs node scripts/test-online-flow.mjs",
+    "test:slots": "node --test src/lib/utils/slotRules.test.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1041.0",

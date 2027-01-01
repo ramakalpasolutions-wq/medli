@@ -1,4 +1,7 @@
-import { apiError } from '@/lib/utils/apiError'
+import { apiError, HttpError } from '@/lib/utils/apiError'
+import { withLock } from '@/lib/lock'
+import { findSlotConflict } from '@/lib/services/slot-guard.service'
+import { bookingTimeError, findDoctorSlot, labTimeError } from '@/lib/utils/slotRules'
 import { getSetting } from '@/lib/utils/platformSettings'
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
@@ -40,31 +43,45 @@ export async function POST(request, { params }) {
       return errorResponse(`Maximum ${maxReschedules} reschedules allowed`, 'RESCHEDULE_LIMIT', 400)
 
     const newStart = new Date(body.startTime)
-    const length = booking.endTime ? new Date(booking.endTime) - new Date(booking.startTime) : 10 * 60000
-    const newEnd = body.endTime ? new Date(body.endTime) : new Date(newStart.getTime() + length)
-    if (Number.isNaN(newStart.getTime()) || Number.isNaN(newEnd.getTime()) || newEnd <= newStart)
-      return errorResponse('Choose a valid new time', 'INVALID_TIME', 400)
+    const timeProblem = bookingTimeError(newStart)
+    if (timeProblem) return errorResponse(timeProblem, 'INVALID_TIME', 400)
 
-    if (newStart <= new Date()) return errorResponse('New time must be in future', 'INVALID_TIME', 400)
+    const length = booking.endTime ? new Date(booking.endTime) - new Date(booking.startTime) : 30 * 60000
+    let newEnd = new Date(newStart.getTime() + length)
 
-    // Atomic slot check
-    if (booking.doctorId) {
-      const conflict = await prisma.booking.findFirst({
-        where: {
-          doctorId: booking.doctorId,
+    // Check and save together, so nobody takes the new slot in between.
+    const move = async () => {
+      if (booking.doctorId) {
+        const doctor = await prisma.doctor.findUnique({ where: { id: booking.doctorId } })
+        if (!doctor?.isActive) throw new HttpError(400, 'This doctor is not taking bookings right now', 'DOCTOR_UNAVAILABLE')
+        const slot = findDoctorSlot(doctor, newStart)
+        if (slot.error) throw new HttpError(400, slot.error, 'SLOT_UNAVAILABLE')
+        newEnd = slot.endTime
+
+        const conflict = await findSlotConflict(
+          { id: booking.id, doctorId: booking.doctorId, startTime: newStart, endTime: newEnd },
+          { includeHolds: true }
+        )
+        if (conflict) throw new HttpError(409, 'New slot is already taken', 'SLOT_CONFLICT')
+      } else if (booking.labId) {
+        const lab = await prisma.lab.findUnique({ where: { id: booking.labId } })
+        const problem = labTimeError(lab, booking.collectionType, newStart)
+        if (problem) throw new HttpError(400, problem, 'SLOT_UNAVAILABLE')
+      }
+
+      const moved = await prisma.booking.updateMany({
+        where: { id, status: 'confirmed', rescheduleCount: booking.rescheduleCount },
+        data:  {
           startTime: newStart,
-          status: { in: ['confirmed', 'pending_payment'] },
-          NOT: { id },
+          endTime: newEnd,
+          rescheduleCount: { increment: 1 },
+          reminderSentAt: null,
         },
       })
-      if (conflict) return errorResponse('New slot is already taken', 'SLOT_CONFLICT', 409)
+      if (moved.count !== 1) throw new HttpError(409, 'This booking was just changed. Refresh and try again.', 'CONFLICT')
+      return prisma.booking.findUnique({ where: { id } })
     }
-
-    const updateData = {
-      startTime: newStart,
-      endTime: newEnd,
-      rescheduleCount: { increment: 1 },
-    }
+    const updated = await withLock(booking.doctorId ? `doctor:${booking.doctorId}` : `booking:${id}`, move)
 
     // Update Google Calendar if online
     if (booking.type === 'online' && booking.calendarEventId) {
@@ -88,11 +105,6 @@ export async function POST(request, { params }) {
       await cache.del(`slots:${booking.doctorId}:${newDate}`)
     }
 
-    const updated = await prisma.booking.update({
-      where: { id },
-      data: updateData,
-    })
-
     // No link yet (Google was down or not set up at booking time): try
     // again now, after the new time is saved.
     if (updated.type === 'online' && !updated.meetLink) {
@@ -100,11 +112,15 @@ export async function POST(request, { params }) {
     }
 
     // Queue notifications
-    await smsQueue.add('booking_rescheduled', {
-      userId: booking.userId,
-      bookingId: booking.bookingId,
-      newStartTime: newStart,
-    })
+    const notice = { userId: booking.userId, bookingId: booking.bookingId, newStartTime: newStart }
+    try {
+      await Promise.all([
+        smsQueue.add('booking_rescheduled', notice),
+        emailQueue.add('booking_rescheduled', notice),
+      ])
+    } catch (queueErr) {
+      console.error('[Reschedule] Patient message queue failed:', queueErr?.message)
+    }
 
     return successResponse(updated, 'Booking rescheduled')
   } catch (err) {

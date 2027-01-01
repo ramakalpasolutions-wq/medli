@@ -155,13 +155,13 @@ function Modal({ open, onClose, ticket, onSave }) {
 
           <div>
             <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 6, color: '#475569' }}>
-              Admin Notes
+              Reply to the person
             </label>
             <textarea
               rows={5}
               value={adminNotes}
               onChange={(e) => setAdminNotes(e.target.value)}
-              placeholder="Add internal notes"
+              placeholder="They will see this in their support page and by email"
               style={{
                 width: '100%',
                 padding: '12px 13px',

@@ -1,5 +1,6 @@
 'use client'
 
+import { istDate } from '@/lib/utils/slotRules'
 import { useState, useEffect } from 'react'
 import useSWR from 'swr'
 import { useRouter } from 'next/navigation'
@@ -313,7 +314,7 @@ export default function DoctorDashboard() {
     return () => clearInterval(t)
   }, [])
 
-  const todayStr = mounted ? new Date().toISOString().split('T')[0] : ''
+  const todayStr = mounted ? istDate() : ''
 
   const { data, isLoading, mutate } = useSWR(
     mounted && todayStr

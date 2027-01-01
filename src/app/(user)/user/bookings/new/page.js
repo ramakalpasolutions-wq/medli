@@ -17,6 +17,7 @@ import {
 import Navbar from '@/components/public/Navbar'
 import { useAuth } from '@/hooks/useAuth'
 import { useToast } from '@/context/ToastContext'
+import { MAX_DAYS_AHEAD, homeAreaError, istDate, labTimes } from '@/lib/utils/slotRules'
 
 const rs = (value) =>
   `₹${Number(value ?? 0).toLocaleString('en-IN', {
@@ -382,6 +383,11 @@ function BookingContent() {
           : doctor?.consultationFee?.offline ?? 0
       )
 
+  const labTimeChoices = isLab && lab && collectionDate ? labTimes(lab, collectionType, collectionDate) : []
+  const lastDate = istDate(Date.now() + MAX_DAYS_AHEAD * 86400000)
+  const areas = lab?.homeCollection?.areaCoverage || []
+  const areaProblem = isLab && collectionType === 'home' ? homeAreaError(lab, collectionAddr) : null
+
   // Appointment times interpreted as India Standard Time.
 
   const selectedTime = isLab
@@ -409,7 +415,8 @@ function BookingContent() {
             (
               lab?.homeCollection?.enabled &&
               collectionAddr.line1.trim() &&
-              collectionAddr.city.trim()
+              collectionAddr.city.trim() &&
+              !areaProblem
             )
           )
       : startTime &&
@@ -926,7 +933,7 @@ function BookingContent() {
                           ? 'active'
                           : ''
                       }
-                      onClick={() => setCollectionType('walk_in')}
+                      onClick={() => { setCollectionType('walk_in'); setCollectionTime('') }}
                     >
                       Walk-in
                     </button>
@@ -939,7 +946,7 @@ function BookingContent() {
                           ? 'active'
                           : ''
                       }
-                      onClick={() => setCollectionType('home')}
+                      onClick={() => { setCollectionType('home'); setCollectionTime('') }}
                     >
                       Home Collection
                     </button>
@@ -950,26 +957,40 @@ function BookingContent() {
                       label="Date"
                       type="date"
                       min={today}
+                      max={lastDate}
                       value={collectionDate}
-                      onChange={(e) =>
+                      onChange={(e) => {
                         setCollectionDate(e.target.value)
-                      }
+                        setCollectionTime('')
+                      }}
                     />
 
-                    <Field
-                      label="Time"
-                      type="time"
-                      value={collectionTime}
-                      onChange={(e) =>
-                        setCollectionTime(e.target.value)
-                      }
-                    />
+                    <label className="mc-field">
+                      <span>Time</span>
+                      <select
+                        className="mc-family-select"
+                        value={collectionTime}
+                        disabled={!collectionDate || !labTimeChoices.length}
+                        onChange={(e) => setCollectionTime(e.target.value)}
+                      >
+                        <option value="">
+                          {!collectionDate
+                            ? 'Choose a date first'
+                            : labTimeChoices.length
+                              ? 'Choose a time'
+                              : 'Closed that day'}
+                        </option>
+                        {labTimeChoices.map((time) => (
+                          <option key={time} value={time}>{time}</option>
+                        ))}
+                      </select>
+                    </label>
                   </div>
 
                   {collectionType === 'home' && (
                     <>
                       <Field
-                        label="Street Address"
+                        label={areas.length ? 'Street address and area' : 'Street Address'}
                         value={collectionAddr.line1}
                         onChange={(e) =>
                           setCollectionAddr((value) => ({
@@ -1003,6 +1024,12 @@ function BookingContent() {
                           }
                         />
                       </div>
+                      {areas.length > 0 && (
+                        <p className="mc-sub" style={{ margin: 0, color: areaProblem && collectionAddr.line1 ? '#b91c1c' : '#64748b' }}>
+                          Home collection is available in: {areas.join(', ')}.
+                          {areaProblem && collectionAddr.line1 ? ' Please include one of these areas in the address.' : ''}
+                        </p>
+                      )}
                     </>
                   )}
                 </>

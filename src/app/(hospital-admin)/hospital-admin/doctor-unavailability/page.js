@@ -1,5 +1,6 @@
 'use client'
 
+import { istDate } from '@/lib/utils/slotRules'
 import { useEffect, useMemo, useState } from 'react'
 import useSWR from 'swr'
 import AdminHeader from '@/components/admin/AdminHeader'
@@ -340,7 +341,7 @@ function ExceptionForm({ onAdd }) {
     setIsFullDay(true)
   }
 
-  const minDate = new Date().toISOString().slice(0, 10)
+  const minDate = istDate()
 
   return (
     <div

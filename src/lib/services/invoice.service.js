@@ -1,6 +1,7 @@
 // src/lib/services/invoice.service.js
 
 import { prisma } from '../prisma.js'
+import { getSetting } from '../utils/platformSettings.js'
 
 /**
  * Generates a unique invoice number
@@ -49,260 +50,59 @@ async function generateInvoiceNumber(type = 'invoice') {
 }
 
 /**
- * Creates an invoice after successful payment.
- *
- * IMPORTANT:
- * This function is idempotent.
- *
- * Cashfree payment success may be processed from:
- *
- * 1. /api/payments/verify
- * 2. Cashfree webhook
- *
- * Therefore we check whether an invoice already exists
- * before creating another one.
+ * Issue the invoice for a booking once its payment is in. Safe to call again:
+ * a booking has one invoice. Never throws, so it can't undo a payment.
  */
-export async function createBookingInvoice(
-  booking,
-  paymentId = null
-) {
+export async function issueBookingInvoice(booking) {
   try {
-    if (!booking?.id) {
-      throw new Error(
-        'Booking is required for invoice creation'
-      )
-    }
+    const existing = await prisma.invoice.findFirst({
+      where: { bookingId: booking.id, type: 'invoice' },
+    })
+    if (existing) return existing
 
-    // --------------------------------------------------
-    // CHECK EXISTING INVOICE
-    // --------------------------------------------------
+    const label =
+      booking.type === 'lab' ? 'Lab tests' : booking.type === 'online' ? 'Online consultation' : 'Hospital consultation'
+    const items = booking.invoiceItems?.length
+      ? booking.invoiceItems
+      : [{ description: label, quantity: 1, rate: booking.baseFee || 0, amount: booking.baseFee || 0 }]
 
-    const existingInvoice =
-      await prisma.invoice.findFirst({
-        where: {
-          bookingId: booking.id,
-          type: 'invoice',
+    const gst = await getSetting('gst_config')
+    const isLab = booking.type === 'lab'
+
+    return await prisma.invoice.create({
+      data: {
+        invoiceNumber:       await generateInvoiceNumber('invoice'),
+        bookingId:           booking.id,
+        userId:              booking.userId,
+        entityType:          isLab ? 'lab' : 'hospital',
+        entityId:            booking.labId || booking.hospitalId || null,
+        items,
+        baseFee:             booking.baseFee || 0,
+        couponCode:          booking.couponCode || null,
+        couponDiscount:      booking.couponDiscount || 0,
+        couponType:          booking.couponType || null,
+        discountedFee:       booking.discountedFee || 0,
+        platformFeePercent:  booking.platformFeePercent || 0,
+        platformFee:         booking.platformFee || 0,
+        gstPercent:          booking.gstPercent ?? 18,
+        gst:                 booking.gst || 0,
+        subtotal:            booking.subtotal || 0,
+        adminCouponDiscount: booking.adminCouponDiscount || 0,
+        totalAmount:         booking.totalAmount || 0,
+        gstDetails: {
+          medliGstin: gst.gstin || process.env.MEDLI_GSTIN || null,
+          hsnCode:    (isLab ? gst.hsnLab : gst.hsnConsultation) || (isLab ? '998931' : '999311'),
+          gstRate:    booking.gstPercent ?? 18,
         },
-      })
-
-    if (existingInvoice) {
-      console.log(
-        '[Invoice] Existing invoice found:',
-        existingInvoice.invoiceNumber,
-        'for booking:',
-        booking.bookingId
-      )
-
-      return existingInvoice
-    }
-
-    // --------------------------------------------------
-    // GENERATE NUMBER
-    // --------------------------------------------------
-
-    const invoiceNumber =
-      await generateInvoiceNumber(
-        'invoice'
-      )
-
-    const items = []
-
-    // --------------------------------------------------
-    // 1. MAIN SERVICE
-    // --------------------------------------------------
-
-    if ((booking.baseFee || 0) > 0) {
-      const label =
-        booking.type === 'lab'
-          ? 'Lab Test Fee'
-          : booking.type === 'online'
-            ? 'Online Consultation Fee'
-            : 'Hospital Consultation Fee'
-
-      items.push({
-        description: label,
-        quantity: 1,
-        rate: booking.baseFee,
-        amount: booking.baseFee,
-      })
-    }
-
-    // --------------------------------------------------
-    // 2. SERVICE CHARGES
-    // Platform fee + GST
-    // --------------------------------------------------
-
-    const serviceCharges =
-      (booking.platformFee || 0) +
-      (booking.gst || 0)
-
-    if (serviceCharges > 0) {
-      items.push({
-        description:
-          'Service Charges (incl. GST)',
-
-        quantity: 1,
-
-        rate:
-          serviceCharges,
-
-        amount:
-          serviceCharges,
-      })
-    }
-
-    // --------------------------------------------------
-    // 3. COUPON DISCOUNT
-    // --------------------------------------------------
-
-    if (
-      (booking.couponDiscount || 0) > 0
-    ) {
-      items.push({
-        description:
-          `Coupon Discount (${booking.couponCode || ''})`,
-
-        quantity: 1,
-
-        rate:
-          -booking.couponDiscount,
-
-        amount:
-          -booking.couponDiscount,
-      })
-    }
-
-    // --------------------------------------------------
-    // 4. ADMIN / PLATFORM DISCOUNT
-    // --------------------------------------------------
-
-    if (
-      (booking.adminCouponDiscount || 0) >
-      0
-    ) {
-      items.push({
-        description:
-          'Platform Discount',
-
-        quantity: 1,
-
-        rate:
-          -booking.adminCouponDiscount,
-
-        amount:
-          -booking.adminCouponDiscount,
-      })
-    }
-
-    // --------------------------------------------------
-    // PAYMENT INFORMATION
-    // --------------------------------------------------
-
-    const cashfreePaymentId =
-      paymentId ||
-      booking.cashfreePaymentId ||
-      null
-
-    // --------------------------------------------------
-    // CREATE INVOICE
-    // --------------------------------------------------
-
-    const invoice =
-      await prisma.invoice.create({
-        data: {
-          invoiceNumber,
-
-          bookingId:
-            booking.id,
-
-          userId:
-            booking.userId,
-
-          entityType:
-            booking.type === 'lab'
-              ? 'lab'
-              : 'hospital',
-
-          entityId:
-            booking.labId ||
-            booking.hospitalId ||
-            null,
-
-          items,
-
-          baseFee:
-            booking.baseFee || 0,
-
-          couponCode:
-            booking.couponCode || null,
-
-          couponDiscount:
-            booking.couponDiscount || 0,
-
-          couponType:
-            booking.couponType || null,
-
-          discountedFee:
-            booking.discountedFee || 0,
-
-          platformFeePercent:
-            booking.platformFeePercent || 0,
-
-          platformFee:
-            booking.platformFee || 0,
-
-          gstPercent:
-            booking.gstPercent ?? 18,
-
-          gst:
-            booking.gst || 0,
-
-          subtotal:
-            booking.subtotal || 0,
-
-          adminCouponDiscount:
-            booking.adminCouponDiscount || 0,
-
-          totalAmount:
-            booking.totalAmount || 0,
-
-          // --------------------------------------------
-          // CASHFREE PAYMENT
-          // --------------------------------------------
-
-          paymentMode:
-            'Online',
-
-          paymentMethod:
-            'Cashfree',
-
-          cashfreePaymentId,
-
-          cashfreeOrderId:
-            booking.cashfreeOrderId ||
-            null,
-
-          type:
-            'invoice',
-        },
-      })
-
-    console.log(
-      '[Invoice] ✅ Created:',
-      invoice.invoiceNumber,
-      '| Booking:',
-      booking.bookingId,
-      '| Cashfree Payment:',
-      cashfreePaymentId
-    )
-
-    return invoice
+        paymentMode:         'online',
+        paymentMethod:       'Cashfree',
+        cashfreePaymentId:   booking.cashfreePaymentId || null,
+        cashfreeOrderId:     booking.cashfreeOrderId || null,
+        type:                'invoice',
+      },
+    })
   } catch (error) {
-    console.error(
-      '[Invoice] ❌ Creation failed:',
-      error.message
-    )
-
+    console.error('[Invoice] Could not issue invoice for', booking?.bookingId, error?.message)
     return null
   }
 }

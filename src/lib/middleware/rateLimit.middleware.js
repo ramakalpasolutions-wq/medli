@@ -3,9 +3,12 @@ import { cache }        from '@/lib/cache'
 
 const isDev = process.env.NODE_ENV === 'development'
 
+// Per internet connection, only to stop floods. Phones on one mobile network share
+// a connection, so these must be generous. Guessing is stopped per account in
+// guessLimit.js, and code sending is limited per number in msg91.js / emailOtp.js.
 const LIMITS = {
-  auth:    { max: isDev ? 1000 : 10,  window: 60  },   // 10 req / 60 s in prod
-  otp:     { max: isDev ? 1000 : 5,   window: 300 },   // 5  req / 5 min in prod
+  auth:    { max: isDev ? 1000 : 60,  window: 60  },
+  otp:     { max: isDev ? 1000 : 120, window: 300 },
   payment: { max: isDev ? 1000 : 20,  window: 60  },
   default: { max: isDev ? 5000 : 100, window: 60  },
 }

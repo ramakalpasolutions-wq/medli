@@ -74,7 +74,7 @@ async function _authCore(request, handler) {
     // straight away, and the role comes from the database, not the token.
     let session
     try {
-      session = await loadActiveUser(decoded.userId || decoded.id || decoded.sub)
+      session = await loadActiveUser(decoded.userId || decoded.id || decoded.sub, decoded)
     } catch (error) {
       console.error('[withAuth] account lookup failed:', error?.message)
       if (!handler) throw error // a database outage is not "logged out"

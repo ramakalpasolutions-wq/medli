@@ -175,7 +175,11 @@ export default function UserDashboard() {
   }, [mounted])
 
   const { data } = useSWR(
-    mounted ? '/api/bookings?limit=3&filter=upcoming' : null,
+    mounted ? '/api/bookings?limit=3' : null,
+    fetcher
+  )
+  const { data: next } = useSWR(
+    mounted ? '/api/bookings?limit=1&filter=upcoming' : null,
     fetcher
   )
   const rawBookings =
@@ -234,7 +238,7 @@ const bookings = rawBookings.map((booking) => ({
         : 'Good evening'
 
   const firstName = mounted ? (user?.name?.split(' ')[0] || 'there') : ''
-  const upcoming = bookings[0]
+  const upcoming = next?.bookings?.[0]
   const diffMins = mounted && upcoming && now
     ? (new Date(upcoming.startTime) - now) / 60_000
     : null

@@ -57,6 +57,18 @@ export async function GET(request) {
 
       if (type) where.type = type
 
+      // Until January 2027 an invoice was made before the payment. Leave out
+      // the ones whose payment never came; new ones are only made once paid.
+      const neverPaid = await prisma.booking.findMany({
+        where: {
+          createdAt:     { lt: new Date('2027-01-15T00:00:00Z') },
+          paymentStatus: { in: ['pending', 'failed'] },
+          ...(where.userId ? { userId: where.userId } : {}),
+        },
+        select: { id: true },
+      })
+      if (neverPaid.length) where.bookingId = { notIn: neverPaid.map((b) => b.id) }
+
       const [invoices, total] = await Promise.all([
         prisma.invoice.findMany({
           where,

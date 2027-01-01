@@ -113,6 +113,13 @@ export async function GET(request) {
       where.status = statuses.length > 1 ? { in: statuses } : statuses[0]
     }
 
+    // ?filter=upcoming — paid visits that are still to come, soonest first.
+    const upcoming = searchParams.get('filter') === 'upcoming'
+    if (upcoming) {
+      where.status = 'confirmed'
+      where.startTime = { gte: new Date() }
+    }
+
     // --------------------------------------------------------
     // PAYMENT STATUS
     // --------------------------------------------------------
@@ -407,7 +414,9 @@ export async function GET(request) {
           where,
 
           // ?sort=startTime | -startTime orders by appointment time.
-          orderBy: ['startTime', '-startTime'].includes(searchParams.get('sort'))
+          orderBy: upcoming
+            ? [{ startTime: 'asc' }, { id: 'asc' }]
+            : ['startTime', '-startTime'].includes(searchParams.get('sort'))
             ? [{ startTime: searchParams.get('sort') === 'startTime' ? 'asc' : 'desc' }, { id: 'asc' }]
             : { createdAt: 'desc' },
 
@@ -607,14 +616,6 @@ export async function POST(
             startTime:
               body.startTime,
 
-            endTime:
-              body.endTime ||
-              null,
-
-            timezone:
-              body.timezone ||
-              'Asia/Kolkata',
-
             couponCode:
               body.couponCode ||
               null,
@@ -673,9 +674,6 @@ export async function POST(
             startTime:
               body.startTime,
 
-            endTime:
-              body.endTime ||
-              null,
 
             timezone:
               body.timezone ||
@@ -781,6 +779,10 @@ export async function POST(
               error?.stack,
           }
         )
+
+        if (error?.name === 'HttpError' || error instanceof SyntaxError) {
+          return apiError(error)
+        }
 
         const message =
           error?.message ||

@@ -1,8 +1,9 @@
 import { apiError } from '@/lib/utils/apiError'
+import { guessesUsedUp, countWrongGuess, clearGuesses, TOO_MANY_GUESSES } from '@/lib/utils/guessLimit'
 import { NextResponse }                              from 'next/server'
 import { withRateLimit }                             from '@/lib/middleware/rateLimit.middleware'
 import { prisma }                                    from '@/lib/prisma'
-import { generateAccessToken, generateRefreshToken } from '@/lib/utils/jwt'
+import { generateAccessToken, generateRefreshToken, newSessionId } from '@/lib/utils/jwt'
 import { validatePhone, validateEmail }              from '@/lib/utils/validators'
 import { verifyOtp, isReviewPhone }                  from '@/lib/utils/msg91'
 import { markOtpVerified }                           from '@/lib/utils/otpProof'
@@ -51,6 +52,11 @@ export async function POST(request) {
       }
 
       // ── Verify OTP via correct channel ───────────────────────────────
+      const account = phone || email
+      if (await guessesUsedUp('otp', account)) {
+        return NextResponse.json({ success: false, error: TOO_MANY_GUESSES, code: 'TOO_MANY_GUESSES' }, { status: 429 })
+      }
+
       let valid = false
       if (phone) {
         valid = await verifyOtp(phone, otp)
@@ -59,11 +65,14 @@ export async function POST(request) {
       }
 
       if (!valid) {
+        await countWrongGuess('otp', account)
         return NextResponse.json(
           { success: false, error: 'Invalid or expired OTP' },
           { status: 401 }
         )
       }
+
+      await clearGuesses('otp', account)
 
       // ── verify_only: don't create user / session ─────────────────────
       // Used by registration to verify phone/email before account creation
@@ -166,6 +175,7 @@ export async function POST(request) {
         role:   user.role,
         phone:  user.phone,
         email:  user.email,
+        sid:    newSessionId(),
       }
 
       const accessToken  = generateAccessToken(payload)

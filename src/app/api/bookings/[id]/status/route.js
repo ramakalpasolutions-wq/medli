@@ -3,6 +3,10 @@ import { apiError } from '@/lib/utils/apiError'
 import { prisma } from '@/lib/prisma'
 import { closeVisitError, labStepError } from '@/lib/utils/bookingRules'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
+import { HttpError } from '@/lib/utils/httpError'
+import { withLock } from '@/lib/lock'
+import { findSlotConflict } from '@/lib/services/slot-guard.service'
+import { issueBookingInvoice } from '@/lib/services/invoice.service'
 import { queueMeetLinkForBooking } from '@/lib/services/booking-notification.service'
 import {
   successResponse,
@@ -473,10 +477,15 @@ export async function PATCH(request, { params }) {
     // updateMany with conditional filters prevents an outdated
     // status change from overwriting a concurrent status update.
 
-    const result = await prisma.booking.updateMany({
-      where: updateWhere,
-      data: updateData,
-    })
+    const save = async () => {
+      if (updateData.status === 'confirmed' && booking.status !== 'confirmed') {
+        if (await findSlotConflict(booking)) {
+          throw new HttpError(409, 'Another patient already has this time slot', 'SLOT_CONFLICT')
+        }
+      }
+      return prisma.booking.updateMany({ where: updateWhere, data: updateData })
+    }
+    const result = booking.doctorId ? await withLock(`doctor:${booking.doctorId}`, save) : await save()
 
     if (result.count !== 1) {
       return errorResponse(
@@ -489,6 +498,8 @@ export async function PATCH(request, { params }) {
     const updated = await prisma.booking.findUnique({
       where: { id },
     })
+
+    if (updated?.paymentStatus === 'paid') await issueBookingInvoice(updated)
 
     // Newly confirmed online consultation → create its Meet link.
     if (updated?.status === 'confirmed' && booking.status !== 'confirmed') {

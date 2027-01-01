@@ -3,6 +3,7 @@ import { prisma }         from '@/lib/prisma'
 import { verifyAuth }     from '@/lib/middleware/auth.middleware'
 import { checkRole }      from '@/lib/middleware/rbac.middleware'
 import { logAdminAction } from '@/lib/middleware/audit.middleware'
+import { deletePatientAccount } from '@/lib/services/account.service'
 import { canViewUser }    from '@/lib/utils/entityAccess'
 import { hasPhoneProof, clearOtpProof } from '@/lib/utils/otpProof'
 import {
@@ -77,6 +78,7 @@ export async function PUT(request, { params }) {
       if (body.name !== undefined) {
         const name = sanitizeInput(body.name || '').trim()
         if (!name) return errorResponse('Name is required', 400)
+        if (name.length > 100) return errorResponse('Name must be 100 characters or fewer', 'VALIDATION_ERROR', 400)
         updateData.name = name
       }
 
@@ -176,9 +178,19 @@ export async function PUT(request, { params }) {
 export async function DELETE(request, { params }) {
   return verifyAuth(request, async (req, user) => {
     try {
-      checkRole(user, 'super_admin')
-
       const { id } = await params
+
+      // Patients may delete their own account.
+      if (user.userId === id && user.role === 'user') {
+        const body = await request.json().catch(() => ({}))
+        if (body?.confirm !== 'DELETE') {
+          return errorResponse('Type DELETE to confirm', 'CONFIRM_REQUIRED', 400)
+        }
+        await deletePatientAccount(id)
+        return successResponse({ id }, 'Your account has been deleted')
+      }
+
+      checkRole(user, 'super_admin')
 
       if (user.userId === id) {
         return errorResponse('Cannot delete your own account', 400)

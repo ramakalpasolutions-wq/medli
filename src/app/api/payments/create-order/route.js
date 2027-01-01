@@ -370,6 +370,17 @@ export async function POST(request) {
       )
     }
 
+    if (new Date(booking.startTime) <= new Date()) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'The time of this booking has passed. Please make a new booking.',
+          code: 'BOOKING_PAST',
+        },
+        { status: 400 }
+      )
+    }
+
     // ============================================================
     // SLOT STILL AVAILABLE?
     // ============================================================

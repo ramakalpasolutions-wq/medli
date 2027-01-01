@@ -3,6 +3,8 @@ import { prisma } from '@/lib/prisma'
 import { cache } from '@/lib/cache'
 import { successResponse, errorResponse, handleOptions } from '@/lib/utils/apiResponse'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
+import { doctorSlots, istDate } from '@/lib/utils/slotRules'
+import { SLOT_HOLD_MS } from '@/lib/services/slot-guard.service'
 
 export function OPTIONS() {
   return handleOptions()
@@ -25,7 +27,7 @@ export async function GET(request, { params }) {
       currentUserId = user?.userId || user?.id || null
     } catch (_) {}
 
-    const isToday  = dateStr === new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+    const isToday  = dateStr === istDate()
     const cacheKey = `slots:${id}:${dateStr}`
 
     if (!isToday && !currentUserId) {
@@ -38,26 +40,14 @@ export async function GET(request, { params }) {
       return errorResponse('Doctor not found', 'NOT_FOUND', 404)
     }
 
-    const targetDate = new Date(dateStr + 'T00:00:00.000Z')
-    const dayOfWeek  = targetDate.getUTCDay()
+    const { leave, slots: working } = doctorSlots(doctor, dateStr)
+    const closed = !doctor.isActive || !doctor.isVerified
 
-    // ✅ All exceptions on this date
-    const dayExceptions = (doctor.exceptions || []).filter((ex) => {
-      const exDate = new Date(ex.date)
-      return exDate.toISOString().split('T')[0] === dateStr
-    })
-
-    // ✅ Full-day exception
-    const fullDayException = dayExceptions.find(
-      (ex) => !ex.available && !ex.startTime && !ex.endTime
-    )
-
-    if (fullDayException) {
+    if (leave || closed || working.length === 0) {
       const result = {
         doctorId:   id,
         date:       dateStr,
-        exception:  true,
-        reason:     fullDayException.reason || 'Doctor unavailable',
+        ...(leave || closed ? { exception: true, reason: leave || 'This doctor is not taking bookings right now' } : {}),
         hourBlocks: [],
         summary:    { totalSlots: 0, bookedSlots: 0, availableSlots: 0 },
       }
@@ -65,128 +55,49 @@ export async function GET(request, { params }) {
       return successResponse(result)
     }
 
-    // ✅ Partial (hour-based) exceptions
-    const partialExceptions = dayExceptions.filter(
-      (ex) => !ex.available && ex.startTime && ex.endTime
-    )
-
-    const dayAvailability = (doctor.availability || []).filter(
-      (a) => a.dayOfWeek === dayOfWeek
-    )
-
-    if (dayAvailability.length === 0) {
-      const result = {
-        doctorId:   id,
-        date:       dateStr,
-        hourBlocks: [],
-        summary:    { totalSlots: 0, bookedSlots: 0, availableSlots: 0 },
-      }
-      await cache.set(cacheKey, result, 30)
-      return successResponse(result)
-    }
-
-    // ✅ Overlap helper
-    const toMin = (t) => {
-      const [h, m] = t.split(':').map(Number)
-      return h * 60 + m
-    }
-
-    const isSlotBlockedByException = (slotStart, slotEnd) => {
-      const s = toMin(slotStart)
-      const e = toMin(slotEnd)
-      return partialExceptions.some((ex) => {
-        const exS = toMin(ex.startTime)
-        const exE = toMin(ex.endTime)
-        return s < exE && e > exS
-      })
-    }
-
-    // Generate all slots
-    const allSlots = []
-
-    for (const avail of dayAvailability) {
-      const slotDuration = avail.slotDuration || 10
-      const [startH, startM] = avail.startTime.split(':').map(Number)
-      const [endH,   endM]   = avail.endTime.split(':').map(Number)
-      const startMinutes = startH * 60 + startM
-      const endMinutes   = endH   * 60 + endM
-
-      for (let m = startMinutes; m + slotDuration <= endMinutes; m += slotDuration) {
-        const slotStartH = Math.floor(m / 60)
-        const slotStartM = m % 60
-        const slotEndM   = m + slotDuration
-        const slotEndH   = Math.floor(slotEndM / 60)
-        const slotEndMin = slotEndM % 60
-
-        const startTime = `${String(slotStartH).padStart(2, '0')}:${String(slotStartM).padStart(2, '0')}`
-        const endTime   = `${String(slotEndH).padStart(2, '0')}:${String(slotEndMin).padStart(2, '0')}`
-
-        // ✅ Skip blocked slots
-        if (isSlotBlockedByException(startTime, endTime)) {
-          continue
-        }
-
-        allSlots.push({
-          startTime,
-          endTime,
-          hour:       slotStartH,
-          slotStatus: 'available',
-          expiresAt:  null,
-          isOwner:    false,
-        })
-      }
-    }
+    // Times already past can't be booked, so they aren't offered.
+    const now = new Date()
+    const allSlots = working
+      .map((slot) => ({
+        ...slot,
+        start:      new Date(`${dateStr}T${slot.startTime}:00+05:30`),
+        end:        new Date(`${dateStr}T${slot.endTime}:00+05:30`),
+        hour:       Number(slot.startTime.slice(0, 2)),
+        slotStatus: 'available',
+        expiresAt:  null,
+        isOwner:    false,
+      }))
+      .filter((slot) => slot.start > now)
 
     // Query bookings
     const dayStart = new Date(dateStr + 'T00:00:00.000+05:30')
     const dayEnd   = new Date(dateStr + 'T23:59:59.999+05:30')
 
-    const bookedBookings = await prisma.booking.findMany({
+    // Everything that stops someone else booking: paid visits, and unpaid
+    // ones still inside their hold. Same rule as the booking check itself.
+    const holdFrom = new Date(Date.now() - SLOT_HOLD_MS)
+    const taken = await prisma.booking.findMany({
       where: {
         doctorId:  id,
-        startTime: { gte: dayStart },
-        endTime:   { lte: dayEnd },
-        status:    { in: ['confirmed', 'pending_payment'] },
+        startTime: { lte: dayEnd },
+        endTime:   { gte: dayStart },
+        OR: [
+          { status: { in: ['confirmed', 'completed'] } },
+          { status: { in: ['created', 'pending_payment'] }, createdAt: { gte: holdFrom } },
+          { status: { in: ['created', 'pending_payment'] }, slotClaimedAt: { gte: new Date(0) } },
+        ],
       },
-      select: {
-        startTime: true,
-        endTime:   true,
-        status:    true,
-        createdAt: true,
-        userId:    true,
-      },
+      select: { startTime: true, endTime: true, status: true, createdAt: true, userId: true },
     })
 
-    const fifteenMinsAgo = new Date(Date.now() - 15 * 60 * 1000)
-
-    const bookedMap = {}
-    for (const b of bookedBookings) {
-      // Slots are labelled in IST; read the booking time in IST too, not in
-      // the server's zone (UTC on Vercel), or booked slots look free.
-      const ist = new Date(new Date(b.startTime).getTime() + 330 * 60 * 1000)
-      const key = `${String(ist.getUTCHours()).padStart(2, '0')}:${String(ist.getUTCMinutes()).padStart(2, '0')}`
-
-      if (b.status === 'pending_payment' && new Date(b.createdAt) < fifteenMinsAgo) {
-        continue
-      }
-
-      bookedMap[key] = {
-        slotStatus: b.status === 'pending_payment' ? 'occupied' : 'booked',
-        expiresAt:  b.status === 'pending_payment'
-          ? new Date(new Date(b.createdAt).getTime() + 15 * 60 * 1000).toISOString()
-          : null,
-        userId: b.userId,
-      }
+    for (const slot of allSlots) {
+      const match = taken.find((b) => b.startTime < slot.end && b.endTime > slot.start)
+      if (!match) continue
+      const held = ['created', 'pending_payment'].includes(match.status)
+      slot.slotStatus = held ? 'occupied' : 'booked'
+      slot.expiresAt  = held ? new Date(match.createdAt.getTime() + SLOT_HOLD_MS).toISOString() : null
+      slot.isOwner    = !!currentUserId && match.userId === currentUserId
     }
-
-    allSlots.forEach((slot) => {
-      const match = bookedMap[slot.startTime]
-      if (match) {
-        slot.slotStatus = match.slotStatus
-        slot.expiresAt  = match.expiresAt
-        slot.isOwner    = !!(currentUserId && match.userId === currentUserId)
-      }
-    })
 
     // Group into hour blocks
     const hourMap = {}

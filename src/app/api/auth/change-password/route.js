@@ -47,7 +47,7 @@ export async function POST(request) {
       // ✅ Only update passwordHash — no refreshToken field on User
       await prisma.user.update({
         where: { id: decoded.userId },
-        data:  { passwordHash: newHash },
+        data:  { passwordHash: newHash, sessionsValidFrom: new Date() }, // logs out every device
       })
 
       return NextResponse.json({

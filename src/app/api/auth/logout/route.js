@@ -1,9 +1,22 @@
 import { apiError } from '@/lib/utils/apiError'
 import { NextResponse } from 'next/server'
+import { extractToken } from '@/lib/middleware/auth.middleware'
+import { verifyAccessToken, verifyRefreshToken } from '@/lib/utils/jwt'
+import { endSession } from '@/lib/utils/session'
 
-// No DB update needed — no refreshToken stored on User model
-export async function POST() {
+function read(verify, token) {
+  try { return token ? verify(token) : null } catch { return null }
+}
+
+export async function POST(request) {
   try {
+    const body = await request.json().catch(() => null)
+    const token =
+      read(verifyAccessToken, extractToken(request)) ||
+      read(verifyRefreshToken, request.cookies.get('refreshToken')?.value) ||
+      read(verifyRefreshToken, body?.refreshToken)
+    await endSession(token)
+
     const response = NextResponse.json({
       success: true,
       message: 'Logged out successfully',

@@ -40,7 +40,7 @@ function useMounted() {
 }
 
 const fetcher = (url) =>
-  fetch(url, { credentials: 'include' }).then((r) => r.json()).then((j) => j.data)
+  fetch(url, { credentials: 'include' }).then((r) => r.json()).then((j) => (j.data ?? j))
 
 const KF = `
   @keyframes prof-spin   { to{transform:rotate(360deg)} }

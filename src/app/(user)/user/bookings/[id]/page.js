@@ -2,6 +2,7 @@
 
 
 
+import RateVisit from '@/components/bookings/RateVisit'
 import { use, useState, useEffect } from 'react'
 
 import useSWR from 'swr'
@@ -1923,11 +1924,13 @@ export default function BookingDetailPage() {
 
 
 
+          <RateVisit booking={booking} onSaved={mutate} />
+
           {/* ── Actions row ───────────────────────────────────────────────────── */}
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, animation: 'bd-in .3s ease' }}>
 
-            {booking.paymentStatus !== 'paid' && !isFinished && (
+            {booking.paymentStatus !== 'paid' && !isFinished && diffMins > 0 && (
 
               <ActionBtn onClick={handlePayNow} loading={paying} variant="primary">
 
@@ -1939,13 +1942,13 @@ export default function BookingDetailPage() {
 
             )}
 
-            <ActionBtn onClick={handleInvoiceDownload} loading={dlInvoice} variant="secondary">
+            {['paid', 'refunded', 'partial_refund'].includes(booking.paymentStatus) && <ActionBtn onClick={handleInvoiceDownload} loading={dlInvoice} variant="secondary">
 
               {!dlInvoice && <Receipt size={14} strokeWidth={2.3} />}
 
               {dlInvoice ? 'Downloading…' : 'Invoice'}
 
-            </ActionBtn>
+            </ActionBtn>}
 
             {canCancel && (
 

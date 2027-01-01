@@ -1,11 +1,9 @@
 import { apiError } from '@/lib/utils/apiError'
 import { NextResponse }                              from 'next/server'
 import { verifyRefreshToken, generateAccessToken,
-         generateRefreshToken }                      from '@/lib/utils/jwt'
+         generateRefreshToken, newSessionId }                      from '@/lib/utils/jwt'
 import { loadActiveUser }                            from '@/lib/utils/session'
 
-// NOTE: refreshToken is NOT stored in DB (no field on User model).
-// We use stateless JWT verification only.
 export async function POST(request) {
   try {
     const cookieToken = request.cookies.get('refreshToken')?.value
@@ -33,7 +31,7 @@ export async function POST(request) {
     }
 
     // Blocked accounts and disabled hospitals / labs cannot renew a session.
-    const session = await loadActiveUser(decoded.userId)
+    const session = await loadActiveUser(decoded.userId, decoded)
     if (!session.ok) {
       return NextResponse.json(
         { success: false, error: session.error, code: session.code },
@@ -47,6 +45,7 @@ export async function POST(request) {
       role:   session.user.role,
       phone:  session.user.phone,
       email:  session.user.email,
+      sid:    decoded.sid || newSessionId(),
     }
 
     const newAccessToken  = generateAccessToken(payload)

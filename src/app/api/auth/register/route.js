@@ -4,7 +4,7 @@ import { apiError } from '@/lib/utils/apiError'
 import { NextResponse }                              from 'next/server'
 import { prisma }                                    from '@/lib/prisma'
 import { hashPassword }                              from '@/lib/utils/encryption'
-import { generateAccessToken, generateRefreshToken } from '@/lib/utils/jwt'
+import { generateAccessToken, generateRefreshToken, newSessionId } from '@/lib/utils/jwt'
 import { withRateLimit }                             from '@/lib/middleware/rateLimit.middleware'
 import { validatePhone }                             from '@/lib/utils/validators'
 import { hasPhoneProof, hasEmailProof, clearOtpProof } from '@/lib/utils/otpProof'
@@ -186,6 +186,7 @@ export async function POST(request) {
         role:   user.role,
         phone:  user.phone,
         email:  user.email,
+        sid:    newSessionId(),
       }
 
       const accessToken  = generateAccessToken(payload)

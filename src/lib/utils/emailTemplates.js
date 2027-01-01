@@ -74,10 +74,10 @@ export function bookingConfirmed({ name, bookingId, type, startTime, doctorName,
         ${infoRow('Type', typeLabel)}
         ${doctorName ? infoRow('Doctor', doctorName) : ''}
         ${labName ? infoRow('Lab', labName) : ''}
-        ${infoRow('Date & Time', new Date(startTime).toLocaleString('en-IN'))}
+        ${infoRow('Date & Time', new Date(startTime).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }))}
         ${infoRow('Amount Paid', `₹${totalAmount}`)}
       </table>
-      ${btn('View Booking', `${process.env.NEXT_PUBLIC_APP_URL}/bookings/${bookingId}`)}
+      ${btn('View Booking', `${process.env.NEXT_PUBLIC_APP_URL}/user/bookings`)}
     `),
   }
 }
@@ -98,6 +98,22 @@ export function bookingCancelled({ name, bookingId, refundAmount, refundPercent 
   }
 }
 
+export function bookingReminder({ name, bookingId, type, startTime }) {
+  const visit = type === 'lab' ? 'lab test' : type === 'online' ? 'video consultation' : 'hospital visit'
+  return {
+    subject: `Reminder: your ${visit} – ${bookingId}`,
+    html: base(`
+      ${h2('See you soon ⏰')}
+      ${p(`Hi ${name}, this is a reminder of your ${visit}.`)}
+      <table width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0;">
+        ${infoRow('Booking ID', bookingId)}
+        ${infoRow('Date & Time', new Date(startTime).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }))}
+      </table>
+      ${btn('View Booking', `${process.env.NEXT_PUBLIC_APP_URL}/user/bookings`)}
+    `),
+  }
+}
+
 export function bookingRescheduled({ name, bookingId, newStartTime }) {
   return {
     subject: `Booking Rescheduled – ${bookingId}`,
@@ -106,9 +122,9 @@ export function bookingRescheduled({ name, bookingId, newStartTime }) {
       ${p(`Hi ${name}, your booking <strong>${bookingId}</strong> has been rescheduled.`)}
       <table width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0;">
         ${infoRow('Booking ID', bookingId)}
-        ${infoRow('New Date & Time', new Date(newStartTime).toLocaleString('en-IN'))}
+        ${infoRow('New Date & Time', new Date(newStartTime).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }))}
       </table>
-      ${btn('View Booking', `${process.env.NEXT_PUBLIC_APP_URL}/bookings/${bookingId}`)}
+      ${btn('View Booking', `${process.env.NEXT_PUBLIC_APP_URL}/user/bookings`)}
     `),
   }
 }
@@ -158,7 +174,7 @@ export function labReportReady({ name, bookingId, labName }) {
         ${infoRow('Lab', labName)}
         ${infoRow('Status', 'Report Ready')}
       </table>
-      ${btn('Download Report', `${process.env.NEXT_PUBLIC_APP_URL}/bookings/${bookingId}/report`)}
+      ${btn('Download Report', `${process.env.NEXT_PUBLIC_APP_URL}/user/bookings`)}
     `),
   }
 }

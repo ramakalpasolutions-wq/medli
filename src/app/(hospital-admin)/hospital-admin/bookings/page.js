@@ -786,6 +786,13 @@ function BookingDetail({
           )}
           Icon={CalendarDays}
         />
+
+        {booking.review && (
+          <DetailRow
+            label="Patient's rating"
+            value={`${booking.review.rating}/5${booking.review.comment ? ` – ${booking.review.comment}` : ''}`}
+          />
+        )}
       </section>
 
       <section

@@ -1,9 +1,13 @@
 import jwt from 'jsonwebtoken'
+import { randomUUID } from 'node:crypto'
 
 const ACCESS_SECRET  = process.env.JWT_ACCESS_SECRET  || 'access-secret-change-me'
 const REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'refresh-secret-change-me'
 const ACCESS_EXPIRY  = process.env.JWT_ACCESS_EXPIRY  || '15m'
 const REFRESH_EXPIRY = process.env.JWT_REFRESH_EXPIRY || '30d'
+
+/** Names one login, so logging out ends exactly that one. */
+export const newSessionId = () => randomUUID()
 
 /**
  * Generate a short-lived access token

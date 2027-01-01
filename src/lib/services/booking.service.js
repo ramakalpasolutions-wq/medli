@@ -1,4 +1,3 @@
-import { getSetting } from '@/lib/utils/platformSettings'
 import { prisma } from '@/lib/prisma'
 import { cache } from '@/lib/cache'
 
@@ -10,17 +9,18 @@ import {
   recordCouponUsage,
 } from './coupon.service'
 
+import { generateBookingId } from '@/lib/utils/helpers'
+import { HttpError } from '@/lib/utils/httpError'
+import { withLock } from '@/lib/lock'
+import { findSlotConflict } from './slot-guard.service'
 import {
-  generateBookingId,
-  generateInvoiceNumber,
-} from '@/lib/utils/helpers'
-
-
-// ============================================================
-// DEFAULT SLOT DURATIONS
-// ============================================================
-
-const DEFAULT_LAB_SLOT_MINUTES = 30
+  LAB_SLOT_MINUTES,
+  bookingTimeError,
+  cleanCollectionAddress,
+  findDoctorSlot,
+  homeAreaError,
+  labTimeError,
+} from '@/lib/utils/slotRules'
 
 
 // ============================================================
@@ -95,7 +95,21 @@ export async function invalidateSlotCache(
 // CREATE BOOKING
 // ============================================================
 
-export async function createBooking({
+/**
+ * Books one thing at a time per doctor (and per coupon), so two people can't
+ * both pass the "is it free?" check for the same slot or last coupon use.
+ */
+export async function createBooking(input) {
+  const code = String(input?.couponCode || '').trim()
+  const book = () => bookNow(input)
+  const withCoupon = () => (code ? withLock(`coupon:${code}`, book) : book())
+
+  return input?.type !== 'lab' && input?.doctorId
+    ? withLock(`doctor:${input.doctorId}`, withCoupon)
+    : withCoupon()
+}
+
+async function bookNow({
   userId,
   type,
   patientName = null,
@@ -111,7 +125,6 @@ export async function createBooking({
   collectionAddress = null,
 
   startTime,
-  endTime = null,
 
   timezone = 'Asia/Kolkata',
 
@@ -128,7 +141,6 @@ export async function createBooking({
       testIds,
       collectionType,
       startTime,
-      endTime,
       timezone,
       couponCode,
     }
@@ -168,24 +180,10 @@ export async function createBooking({
     )
   }
 
-  const start =
-    new Date(startTime)
+  const start = new Date(startTime)
 
-  if (
-    Number.isNaN(
-      start.getTime()
-    )
-  ) {
-    throw new Error(
-      'Invalid startTime'
-    )
-  }
-
-  if (start <= new Date()) {
-    throw new Error(
-      'Booking time must be in the future'
-    )
-  }
+  const timeProblem = bookingTimeError(start)
+  if (timeProblem) throw new HttpError(400, timeProblem, 'INVALID_TIME')
 
 
   // ==========================================================
@@ -199,10 +197,10 @@ export async function createBooking({
   let finalHospitalId =
     hospitalId || null
 
-  let finalEndTime =
-    endTime
-      ? new Date(endTime)
-      : null
+  // Worked out here from the doctor's or lab's hours, never taken from the browser.
+  let finalEndTime = null
+
+  let finalCollectionAddress = null
 
   let invoiceItems = []
 
@@ -246,8 +244,10 @@ export async function createBooking({
           consultationFee: true,
           consultationTypes: true,
           availability: true,
+          exceptions: true,
 
           isActive: true,
+          isVerified: true,
         },
       })
 
@@ -266,13 +266,13 @@ export async function createBooking({
       }
     )
 
-    if (
-      !doctor ||
-      !doctor.isActive
-    ) {
-      throw new Error(
-        'Doctor not found or inactive'
-      )
+    if (!doctor || !doctor.isActive || !doctor.isVerified) {
+      throw new HttpError(400, 'This doctor is not taking bookings right now', 'DOCTOR_UNAVAILABLE')
+    }
+
+    const visitTypes = doctor.consultationTypes || []
+    if (type === 'hospital' && visitTypes.length && !visitTypes.includes('offline')) {
+      throw new HttpError(400, 'This doctor does not offer in-person visits', 'TYPE_UNAVAILABLE')
     }
 
     if (
@@ -305,6 +305,18 @@ export async function createBooking({
 
     entityId =
       finalHospitalId
+
+    const hospital = await prisma.hospital.findUnique({
+      where:  { id: finalHospitalId },
+      select: { isActive: true, isApproved: true },
+    })
+    if (!hospital?.isActive || !hospital.isApproved) {
+      throw new HttpError(400, 'This hospital is not taking bookings right now', 'HOSPITAL_UNAVAILABLE')
+    }
+
+    const slot = findDoctorSlot(doctor, start)
+    if (slot.error) throw new HttpError(400, slot.error, 'SLOT_UNAVAILABLE')
+    finalEndTime = slot.endTime
 
 
     // --------------------------------------------------------
@@ -341,19 +353,6 @@ export async function createBooking({
           ? 'Online consultation fee is not configured'
           : 'Hospital consultation fee is not configured'
       )
-    }
-
-
-    // --------------------------------------------------------
-    // END TIME
-    // --------------------------------------------------------
-
-    if (!finalEndTime) {
-      finalEndTime =
-        deriveEndTime(
-          start,
-          (await getSetting('slot_rules')).defaultSlotDuration
-        )
     }
 
 
@@ -538,14 +537,14 @@ export async function createBooking({
         )
       }
 
-      if (
-        !collectionAddress
-      ) {
-        throw new Error(
-          'Collection address is required for home collection'
-        )
-      }
+      const { address, error } = cleanCollectionAddress(collectionAddress)
+      const areaProblem = error || homeAreaError(lab, address)
+      if (areaProblem) throw new HttpError(400, areaProblem, 'ADDRESS_NOT_SERVED')
+      finalCollectionAddress = address
     }
+
+    const labTimeProblem = labTimeError(lab, finalCollectionType, start)
+    if (labTimeProblem) throw new HttpError(400, labTimeProblem, 'SLOT_UNAVAILABLE')
 
 
     // --------------------------------------------------------
@@ -781,13 +780,7 @@ export async function createBooking({
     // LAB END TIME
     // --------------------------------------------------------
 
-    if (!finalEndTime) {
-      finalEndTime =
-        deriveEndTime(
-          start,
-          DEFAULT_LAB_SLOT_MINUTES
-        )
-    }
+    finalEndTime = deriveEndTime(start, LAB_SLOT_MINUTES)
   }
 
 
@@ -842,48 +835,11 @@ export async function createBooking({
     type !== 'lab' &&
     doctorId
   ) {
-    // Unpaid bookings hold a slot only during the checkout window. This
-    // matches the availability API, which releases pending reservations
-    // after 15 minutes if payment never completes.
-    const reservationCutoff =
-      new Date(Date.now() - 15 * 60 * 1000)
-
-    const conflict =
-      await prisma.booking.findFirst({
-        where: {
-          doctorId,
-
-          OR: [
-            { status: 'confirmed' },
-            {
-              status: {
-                in: ['created', 'pending_payment'],
-              },
-              createdAt: {
-                gte: reservationCutoff,
-              },
-            },
-          ],
-
-          startTime: {
-            lt:
-              finalEndTime,
-          },
-
-          endTime: {
-            gt:
-              start,
-          },
-        },
-
-        select: {
-          id: true,
-          bookingId: true,
-          startTime: true,
-          endTime: true,
-        },
-      })
-
+    // Paid bookings, and unpaid ones still inside their 15-minute hold.
+    const conflict = await findSlotConflict(
+      { doctorId, startTime: start, endTime: finalEndTime },
+      { includeHolds: true }
+    )
 
     if (conflict) {
       console.warn(
@@ -891,9 +847,7 @@ export async function createBooking({
         conflict
       )
 
-      throw new Error(
-        'This slot is already booked'
-      )
+      throw new HttpError(409, 'This slot is already booked. Please choose another one.', 'SLOT_TAKEN')
     }
   }
 
@@ -935,6 +889,9 @@ export async function createBooking({
         couponCode || null,
 
       userId,
+
+      // Never charge the full price silently when the coupon stopped working.
+      strictCoupon: true,
     })
 
 
@@ -1186,8 +1143,7 @@ export async function createBooking({
             type === 'lab' &&
             finalCollectionType ===
               'home'
-              ? collectionAddress ||
-                null
+              ? finalCollectionAddress
               : null,
 
 
@@ -1266,6 +1222,8 @@ export async function createBooking({
 
           totalAmount:
             finalTotal,
+
+          invoiceItems,
         },
       })
   } catch (bookingError) {
@@ -1386,192 +1344,6 @@ export async function createBooking({
         }
       )
     }
-  }
-
-
-  // ==========================================================
-  // CREATE INITIAL INVOICE
-  // ==========================================================
-
-  try {
-    const existingInvoice =
-      await prisma.invoice.findFirst({
-        where: {
-          bookingId:
-            booking.id,
-
-          type:
-            'invoice',
-        },
-
-        select: {
-          id: true,
-          invoiceNumber: true,
-        },
-      })
-
-
-    if (!existingInvoice) {
-      const invoiceNumber =
-        generateInvoiceNumber()
-
-
-      await prisma.invoice.create({
-        data: {
-          invoiceNumber,
-
-          bookingId:
-            booking.id,
-
-          userId,
-
-
-          // ----------------------------------------
-          // ENTITY
-          // ----------------------------------------
-
-          entityType:
-            type === 'lab'
-              ? 'lab'
-              : 'hospital',
-
-          entityId,
-
-
-          // ----------------------------------------
-          // ITEMS
-          // ----------------------------------------
-
-          items:
-            invoiceItems,
-
-
-          // ----------------------------------------
-          // PRICING
-          // ----------------------------------------
-
-          baseFee:
-            finalBaseFee,
-
-          couponCode:
-            pricing.couponCode ||
-            null,
-
-          couponDiscount:
-            finalCouponDiscount,
-
-          couponType:
-            pricing.couponType ||
-            null,
-
-          discountedFee:
-            finalDiscountedFee,
-
-          platformFeePercent:
-            Number(
-              pricing
-                .platformFeePercent ||
-                0
-            ),
-
-          platformFee:
-            finalPlatformFee,
-
-          gstPercent:
-            Number(
-              pricing
-                .gstPercent ||
-                0
-            ),
-
-          gst:
-            finalGst,
-
-          subtotal:
-            finalSubtotal,
-
-          adminCouponDiscount:
-            finalAdminCouponDiscount,
-
-          totalAmount:
-            finalTotal,
-
-
-          // ----------------------------------------
-          // GST DETAILS
-          // ----------------------------------------
-
-          gstDetails: {
-            medliGstin:
-              process.env
-                .MEDLI_GSTIN ||
-              null,
-
-            hsnCode:
-              type === 'lab'
-                ? '998931'
-                : '999311',
-
-            gstRate:
-              Number(
-                pricing
-                  .gstPercent ||
-                  0
-              ),
-          },
-
-
-          type:
-            'invoice',
-        },
-      })
-
-
-      console.log(
-        '[Booking] Initial invoice created:',
-        {
-          bookingId:
-            booking.id,
-
-          invoiceNumber,
-        }
-      )
-    } else {
-      console.log(
-        '[Booking] Invoice already exists:',
-        {
-          bookingId:
-            booking.id,
-
-          invoiceId:
-            existingInvoice.id,
-
-          invoiceNumber:
-            existingInvoice
-              .invoiceNumber,
-        }
-      )
-    }
-  } catch (invoiceError) {
-    console.error(
-      '[Booking] Initial invoice creation failed:',
-      {
-        name:
-          invoiceError?.name,
-
-        message:
-          invoiceError?.message,
-
-        code:
-          invoiceError?.code,
-
-        meta:
-          invoiceError?.meta,
-
-        stack:
-          invoiceError?.stack,
-      }
-    )
   }
 
 

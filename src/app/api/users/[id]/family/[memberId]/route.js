@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
 import { apiError } from '@/lib/utils/apiError'
+import { parseFamilyMember } from '@/lib/utils/familyInput'
 import { prisma }     from '@/lib/prisma'
 import { verifyAuth } from '@/lib/middleware/auth.middleware'
 import {
@@ -23,9 +24,8 @@ export async function PUT(request, { params }) {
       }
 
       const body = await request.json()
-      const { name, relation, age, gender, bloodGroup, phone, notes } = body
-
-      if (!name?.trim()) return errorResponse('Name is required', 400)
+      const { data, error: problem } = parseFamilyMember(body)
+      if (problem) return errorResponse(problem, 'VALIDATION_ERROR', 400)
 
       const profile = await prisma.user.findUnique({
         where:  { id },
@@ -40,13 +40,8 @@ export async function PUT(request, { params }) {
       const updatedMembers    = [...members]
       updatedMembers[idx] = {
         ...updatedMembers[idx],
-        name:       name.trim(),
-        relation:   relation    || updatedMembers[idx].relation,
-        age:        age !== undefined ? (age ? Number(age) : null) : updatedMembers[idx].age,
-        gender:     gender      ?? updatedMembers[idx].gender,
-        bloodGroup: bloodGroup  ?? updatedMembers[idx].bloodGroup,
-        phone:      phone       ?? updatedMembers[idx].phone,
-        notes:      notes       ?? updatedMembers[idx].notes,
+        ...data,
+        relation: data.relation || updatedMembers[idx].relation,
         updatedAt:  new Date().toISOString(),
       }
 

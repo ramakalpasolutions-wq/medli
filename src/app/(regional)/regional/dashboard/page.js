@@ -9,7 +9,7 @@ import Badge, { getStatusVariant } from '@/components/ui/Badge'
 import { useAuth } from '@/hooks/useAuth'
 
 const fetcher = (url) =>
-  fetch(url, { credentials: 'include' }).then((r) => r.json()).then((j) => j.data)
+  fetch(url, { credentials: 'include' }).then((r) => r.json()).then((j) => (j.data ?? j))
 
 const KF = `@keyframes rd-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}`
 
@@ -42,6 +42,7 @@ export default function RegionalDashboard() {
   const { data: bookings } = useSWR('/api/bookings?limit=10', fetcher)
   const { data: hospitals } = useSWR('/api/hospitals?limit=5', fetcher)
   const { data: labs }      = useSWR('/api/labs?limit=5',      fetcher)
+  const { data: revenue }   = useSWR('/api/analytics/revenue?preset=last30', fetcher)
 
   const bookingCols = [
     { key:'bookingId', header:'Booking ID', render:(v) => <span style={{ fontFamily:'monospace', fontSize:11, color:'#475569' }}>{v}</span> },
@@ -51,10 +52,10 @@ export default function RegionalDashboard() {
   ]
 
   const STATS = [
-    { title:'Hospitals', value:hospitals?.hospitals?.length||0,       icon:'🏥', color:'blue'   },
-    { title:'Labs',      value:labs?.labs?.length||0,                 icon:'🧪', color:'green'  },
+    { title:'Hospitals', value:hospitals?.pagination?.total ?? hospitals?.hospitals?.length ?? 0,       icon:'🏥', color:'blue'   },
+    { title:'Labs',      value:labs?.pagination?.total ?? labs?.labs?.length ?? 0,                 icon:'🧪', color:'green'  },
     { title:'Bookings',  value:bookings?.pagination?.total||0,        icon:'📅', color:'purple' },
-    { title:'Revenue',   value:'—',                                   icon:'💰', color:'orange' },
+    { title:'Revenue (30 days)', value:`₹${(revenue?.summary?.totalRevenue || 0).toLocaleString('en-IN')}`, icon:'💰', color:'orange' },
   ]
 
   return (

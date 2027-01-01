@@ -428,6 +428,8 @@ export default function BookingsPage() {
     if (searchParams.get('refresh') === '1') mutate()
   }, [searchParams, mutate])
 
+  const isMissed = (b) => ['created', 'pending_payment'].includes(b.status) && new Date(b.startTime) < now
+
   const bookings = (() => {
     if (!mounted) return allBookings
 
@@ -435,8 +437,7 @@ export default function BookingsPage() {
       return allBookings
         .filter((b) => {
           if (!UPCOMING_STATUSES.has(b.status)) return false
-          if (b.status === 'confirmed' && new Date(b.startTime) < now) return false
-          return true
+          return new Date(b.startTime) >= now // an unpaid visit whose time has passed isn't upcoming
         })
         .sort((a, b) => new Date(a.startTime) - new Date(b.startTime))
     }
@@ -453,7 +454,7 @@ export default function BookingsPage() {
 
     if (tab === 'cancelled') {
       return allBookings
-        .filter((b) => CANCELLED_STATUSES.has(b.status))
+        .filter((b) => CANCELLED_STATUSES.has(b.status) || isMissed(b))
         .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
     }
 

@@ -209,6 +209,12 @@ type AvailabilitySlot {
   slotDuration Int    @default(10)
 }
 
+type BookingReview {
+  rating    Int
+  comment   String?
+  createdAt DateTime @default(now())
+}
+
 type DoctorException {
   date      DateTime
   startTime String? // ✅ NEW — e.g., "14:00" — null = full day
@@ -306,19 +312,21 @@ type FamilyMember {
 // C:\Users\ASUS\medli2\prisma\schema.prisma
 
 model User {
-  id            String           @id @default(auto()) @map("_id") @db.ObjectId
-  name          String
-  email         String?
-  phone         String?
-  role          Role             @default(user)
-  passwordHash  String?
-  avatar        String?
-  isVerified    Boolean          @default(false)
-  isBlocked     Boolean          @default(false)
-  bankAccount   BankAccountUser?
-  devices       UserDevice[]
-  wallet        UserWallet?
-  familyMembers FamilyMember[]
+  id                String           @id @default(auto()) @map("_id") @db.ObjectId
+  name              String
+  email             String?
+  phone             String?
+  role              Role             @default(user)
+  passwordHash      String?
+  avatar            String?
+  isVerified        Boolean          @default(false)
+  isBlocked         Boolean          @default(false)
+  // Logins made before this moment no longer work (password changed, account deleted).
+  sessionsValidFrom DateTime?
+  bankAccount       BankAccountUser?
+  devices           UserDevice[]
+  wallet            UserWallet?
+  familyMembers     FamilyMember[]
 
   // ── Terms & Conditions ─────────────────────────────────────────────────
   agreedToTerms   Boolean   @default(false)
@@ -480,6 +488,13 @@ model Booking {
   labStatus   LabStatus?
   reportR2Key String?
 
+  // Lines for the invoice, kept until the payment arrives and it is issued.
+  invoiceItems   InvoiceItem[]
+  // Set once the payment is in and the slot is theirs.
+  slotClaimedAt  DateTime?
+  review         BookingReview?
+  reminderSentAt DateTime?
+
   isSettled    Boolean @default(false)
   settlementId String? @db.ObjectId
 
@@ -617,6 +632,23 @@ model Coupon {
   updatedAt              DateTime         @updatedAt
 
   @@map("coupons")
+}
+
+/// Logins that were logged out before their tokens ran out.
+model EndedSession {
+  id        String   @id @map("_id")
+  expiresAt DateTime
+
+  @@map("ended_sessions")
+}
+
+/// Short-lived locks (src/lib/lock.js). The id is the thing being locked.
+model Lock {
+  id        String   @id @map("_id")
+  token     String
+  expiresAt DateTime
+
+  @@map("locks")
 }
 
 model CouponUsage {

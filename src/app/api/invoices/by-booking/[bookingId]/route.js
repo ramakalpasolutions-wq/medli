@@ -34,11 +34,16 @@ export async function GET(request, { params }) {
 
     // ✅ Fix 3: use errorResponse instead of NextResponse (not imported)
     if (!invoice) {
-      return errorResponse('Invoice not found', 404)
+      return errorResponse('The invoice is ready once the payment is complete', 'NOT_FOUND', 404)
     }
 
     if (invoice.userId !== user.id && !(await canViewEntityRecord(user, invoice))) {
       return errorResponse('Access denied', 403)
+    }
+
+    const booking = await prisma.booking.findUnique({ where: { id: bookingId }, select: { paymentStatus: true } })
+    if (['pending', 'failed'].includes(booking?.paymentStatus)) {
+      return errorResponse('The invoice is ready once the payment is complete', 'NOT_PAID', 404)
     }
 
     return successResponse(invoice)

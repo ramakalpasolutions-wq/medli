@@ -52,15 +52,20 @@ export async function checkStaffEntity(user) {
  * { ok: false, status, code, error }. Database errors are thrown, so an
  * outage is never mistaken for "logged out".
  */
-export async function loadActiveUser(userId) {
+export async function loadActiveUser(userId, token = null) {
   if (!OBJECT_ID.test(String(userId || ''))) {
     return refuse(401, 'INVALID_SESSION', 'Please log in again.')
   }
 
-  const user = await prisma.user.findUnique({
-    where:  { id: String(userId) },
-    select: { id: true, role: true, phone: true, email: true, isBlocked: true },
-  })
+  const [user, loggedOut] = await Promise.all([
+    prisma.user.findUnique({
+      where:  { id: String(userId) },
+      select: { id: true, role: true, phone: true, email: true, isBlocked: true, sessionsValidFrom: true },
+    }),
+    token?.sid ? prisma.endedSession.findUnique({ where: { id: token.sid } }) : null,
+  ])
+  const before = user?.sessionsValidFrom && token?.iat && token.iat < Math.floor(user.sessionsValidFrom.getTime() / 1000)
+  if (user && (loggedOut || before)) return refuse(401, 'SESSION_ENDED', 'Please log in again.')
   if (!user) return refuse(401, 'ACCOUNT_NOT_FOUND', 'This account no longer exists.')
   if (user.isBlocked) return refuse(403, 'ACCOUNT_BLOCKED', 'Account blocked. Contact support.')
 
@@ -68,4 +73,16 @@ export async function loadActiveUser(userId) {
   if (!entity.ok) return entity
 
   return { ok: true, user }
+}
+
+/** End one login everywhere it is used. `token` is a decoded access or refresh token. */
+export async function endSession(token) {
+  if (!token?.sid) return
+  const expiresAt = new Date(Date.now() + 31 * 86400000) // longer than any refresh token lives
+  await prisma.endedSession.upsert({
+    where:  { id: token.sid },
+    create: { id: token.sid, expiresAt },
+    update: {},
+  })
+  await prisma.endedSession.deleteMany({ where: { expiresAt: { lt: new Date() } } })
 }

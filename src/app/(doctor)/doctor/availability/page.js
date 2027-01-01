@@ -1,6 +1,7 @@
 // C:\Users\ASUS\medli2\src\app\(doctor)\doctor\availability\page.js
 'use client'
 
+import { istDate } from '@/lib/utils/slotRules'
 import { useEffect, useMemo, useState } from 'react'
 import useSWR from 'swr'
 import AdminHeader from '@/components/admin/AdminHeader'
@@ -376,7 +377,7 @@ function ExceptionForm({ onAdd }) {
   }
 
   /* Min date = today (no past dates) */
-  const minDate = new Date().toISOString().slice(0, 10)
+  const minDate = istDate()
 
   return (
     <div style={{

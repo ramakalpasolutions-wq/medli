@@ -1,4 +1,5 @@
 
+import { HttpError } from '@/lib/utils/httpError'
 import { prisma } from '@/lib/prisma'
 import { validateCoupon } from './coupon.service'
 import { getSetting } from '@/lib/utils/platformSettings'
@@ -76,6 +77,7 @@ export async function calculateBookingPrice({
   baseAmount,
   couponCode,
   userId,
+  strictCoupon = false,
 }) {
   // ----------------------------------------------------------
   // 1. VALIDATION
@@ -237,8 +239,9 @@ export async function calculateBookingPrice({
         couponError.message
       )
 
-      // Preserve existing behavior:
-      // Invalid coupons do not block booking creation.
+      if (strictCoupon) {
+        throw new HttpError(400, `${couponError.message}. Remove the coupon to continue.`, 'COUPON_INVALID')
+      }
 
       appliedCoupon = null
       couponType = null

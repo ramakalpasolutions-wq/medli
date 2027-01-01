@@ -1,10 +1,11 @@
 // C:\Users\ASUS\medli2\src\app\api\auth\login\route.js
 
 import { apiError } from '@/lib/utils/apiError'
+import { guessesUsedUp, countWrongGuess, clearGuesses, TOO_MANY_GUESSES } from '@/lib/utils/guessLimit'
 import { NextResponse }                              from 'next/server'
 import { prisma }                                    from '@/lib/prisma'
 import { comparePassword }                           from '@/lib/utils/encryption'
-import { generateAccessToken, generateRefreshToken } from '@/lib/utils/jwt'
+import { generateAccessToken, generateRefreshToken, newSessionId } from '@/lib/utils/jwt'
 import { withRateLimit }                             from '@/lib/middleware/rateLimit.middleware'
 import { createAuditLog }                            from '@/lib/middleware/audit.middleware'
 
@@ -63,6 +64,12 @@ export async function POST(request) {
         )
       }
 
+      const kind = otp ? 'otp' : 'password'
+      const account = otp ? user.phone : user.id
+      if (await guessesUsedUp(kind, account)) {
+        return NextResponse.json({ success: false, error: TOO_MANY_GUESSES, code: 'TOO_MANY_GUESSES' }, { status: 429 })
+      }
+
       // ── Verify credentials ──────────────────────────────────────────
       if (otp) {
         try {
@@ -71,6 +78,7 @@ export async function POST(request) {
           const reviewBlocked = isReviewPhone(user.phone) && user.role !== 'user'
           const valid = !reviewBlocked && await verifyOtp(user.phone, otp)
           if (!valid) {
+            await countWrongGuess(kind, account)
             return NextResponse.json(
               { success: false, error: 'Invalid or expired OTP' },
               { status: 401 }
@@ -89,12 +97,15 @@ export async function POST(request) {
         }
         const valid = await comparePassword(password, user.passwordHash)
         if (!valid) {
+          await countWrongGuess(kind, account)
           return NextResponse.json(
             { success: false, error: 'Invalid credentials' },
             { status: 401 }
           )
         }
       }
+
+      await clearGuesses(kind, account)
 
       // ── ✅ Entity status check ───────────────────────────────────────
       // Prevent login if the linked hospital / lab / doctor is disabled.
@@ -181,6 +192,7 @@ export async function POST(request) {
         role:   user.role,
         phone:  user.phone,
         email:  user.email,
+        sid:    newSessionId(),
       }
 
       const accessToken  = generateAccessToken(payload)

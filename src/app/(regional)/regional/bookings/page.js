@@ -15,7 +15,7 @@ function useMounted() {
 }
 
 const fetcher = (url) =>
-  fetch(url, { credentials: 'include' }).then((r) => r.json()).then((j) => j.data)
+  fetch(url, { credentials: 'include' }).then((r) => r.json()).then((j) => (j.data ?? j))
 
 function ViewBtn({ onClick }) {
   const [h, setH] = useState(false)

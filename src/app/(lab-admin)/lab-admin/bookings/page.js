@@ -390,6 +390,12 @@ function BookingCard({ b, mounted, idx, onUpdateStatus, onUploadReport }) {
           flexWrap: 'wrap',
         }}
       >
+        {b.review && (
+          <p style={{ flexBasis: '100%', fontSize: 12, color: '#475569', margin: 0, overflowWrap: 'anywhere' }}>
+            <strong>Patient’s rating: {b.review.rating}/5</strong>
+            {b.review.comment ? ` – ${b.review.comment}` : ''}
+          </p>
+        )}
         <p style={{ fontSize: 13, fontWeight: 700, color: '#1e293b', margin: 0 }}>
           ₹{Number(b.totalAmount || 0).toLocaleString('en-IN')}
         </p>

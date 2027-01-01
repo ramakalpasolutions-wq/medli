@@ -13,7 +13,7 @@ import Badge, { getStatusVariant } from '@/components/ui/Badge'
 import DateRangePicker from '@/components/ui/DateRangePicker'
 
 const fetcher = (url) =>
-  fetch(url, { credentials: 'include' }).then((r) => r.json()).then((j) => j.data)
+  fetch(url, { credentials: 'include' }).then((r) => r.json()).then((j) => (j.data ?? j))
 
 function ChartTooltip({ active, payload, label }) {
   if (!active || !payload?.length) return null

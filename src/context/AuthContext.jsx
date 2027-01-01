@@ -302,7 +302,9 @@ export function AuthProvider({ children }) {
     try {
       await fetch('/api/auth/logout', {
         method:      'POST',
+        headers:     { 'Content-Type': 'application/json' },
         credentials: 'include',
+        body:        JSON.stringify({ refreshToken: getLS(REFRESH_KEY) }),
       })
     } catch { /* ignore */ }
     finally {
